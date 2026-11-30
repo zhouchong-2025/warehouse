@@ -92,6 +92,27 @@ function CandidateReview({pn,vendor,result,releaseId}:{pn:string;vendor:string;r
   </details>;
 }
 
+const statisticLabels = {min:'最小值',max:'最大值',typical:'典型值',unspecified:'原表未注明统计口径'};
+function SalesResearchReferences({leads,releaseId}:{
+  leads:NonNullable<NonNullable<LLMInterpretation>['researchLeads']>;
+  releaseId:string|null;
+}){
+  const references=leads.flatMap(lead=>lead.referenceSpecifications?.length ? [lead] : []).slice(0,3);
+  if(!references.length)return null;
+  return <section className="mb-4 rounded-lg border border-[#866229] p-3 text-sm text-[#ffe6a4]">
+    <h3 className="font-semibold">可参考的原厂规格</h3>
+    {references.map(({pn,vendor,referenceSpecifications})=><article key={vendor+':'+pn} className="mt-2">
+      <strong>{pn}</strong>
+      {referenceSpecifications!.slice(0,2).map(spec=><p key={spec.source.factId+spec.requestedCondition}>
+        {spec.label} · {statisticLabels[spec.statistic]}{spec.condition && ' · '+spec.condition} · {spec.requestedCondition}待核
+        {' · '}{spec.source.wikiFactPage&&releaseId
+          ? <a href={wikiPageUrl(releaseId,spec.source.wikiFactPage)} className="text-[#58a6ff] underline" target="_blank" rel="noreferrer">原表第 {spec.source.page} 页</a>
+          : <>原表第 {spec.source.page} 页</>}
+      </p>)}
+    </article>)}
+  </section>;
+}
+
 function ResearchLeadList({result,releaseId,vendors,search}:{result:NonNullable<LLMInterpretation>;releaseId:string|null;vendors:VendorFilterOption[];search:string}){
   const leads=result.researchLeads||[];
   const renderLead=(r:NonNullable<NonNullable<LLMInterpretation>['researchLeads']>[number])=><article key={`${r.vendor}:${r.pn}`} className="mt-3">
@@ -206,6 +227,7 @@ export default function ResultsList({
               {llmResult.executionAudit.items.filter(i=>i.status==='execution_failed').map(i=><p key={`${i.branch}:${i.requirementId}`} className="mt-2">方向{i.branch+1} · {i.object}：{i.reason}</p>)}
               </details>
             </section>}
+            {!engineeringView && llmResult?.researchLeads && <SalesResearchReferences leads={llmResult.researchLeads} releaseId={releaseId}/>}
             <details className="mb-4 rounded-lg border border-[#30363d] p-3 text-sm text-[#8b949e]">
               <summary className="cursor-pointer">工程复核与资料{llmResult?.searchMapping?.status==='partial'?' · 部分条件待核':''}{llmResult?.faeResearch?.findingsReview==='unavailable'?' · 资料复核未完成':''}</summary>
             {llmResult?.engineeringUnderstanding&&<section className="mb-4 rounded-lg border border-[#31556d] bg-[#10212b] p-4 text-sm text-[#c9d1d9]">

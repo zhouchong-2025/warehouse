@@ -1,3 +1,4 @@
+import {selectionClauseBody} from './intent-coverage';
 import { parseParameterRequirements, type QuerySpec, type Requirement } from './selection-spec';
 import { residualFragments } from './query-coverage';
 /**
@@ -380,6 +381,7 @@ export function featureSourceMatches(tag:string,source:string):boolean{
  */
 export function atomicJointSourceCovered(identity:string,tags:string[],source:string):boolean{
   if(!identity||!tags.length)return false;
+  source=selectionClauseBody(source);
   const spans:boolean[]=Array(source.length).fill(false);
   const cover=(patterns:RegExp[])=>{let found=false;for(const re of patterns){
     if(/\.\*|\.\+/.test(re.source))continue; // Broad contextual rules cannot certify all intervening words.

@@ -696,6 +696,13 @@ export default function Home() {
         <p className="mt-1">尚未逐项审阅的型号仅依据已有目录参数初筛；完整匹配状态以型号卡片的原始条件账本为准。</p>
         {llmResult.pipelineAudit.deferredCandidates.map(item => <p key={productIdentity(item.vendor,item.pn)} className="mt-2 text-amber-300">{item.pn}：{item.reason}</p>)}
         {llmResult.pipelineAudit.issues.filter(i=>!i.pn).map((item,index)=><p key={index} className="mt-2 text-amber-300">{item.reason}</p>)}
+        {!activeVendor && llmResult.postScreenRecovery?.diagnoses?.length ? <div className="mt-2 border-t border-[#30363d] pt-2">
+          <p className="font-medium text-[#c9d1d9]">首轮异常与同库复查</p>
+          {llmResult.postScreenRecovery.diagnoses.map(item => <p key={`${item.branch}:${item.requirementId}:${item.kind}`} className="mt-1">
+            {item.source} · {item.reason}{item.models.length ? `（${item.models.map(model=>model.pn).join('、')}）` : ''}
+          </p>)}
+          <p className="mt-1">{llmResult.postScreenRecovery.reason}</p>
+        </div> : null}
       </details>}
 
       <ResultsList

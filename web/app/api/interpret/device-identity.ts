@@ -17,7 +17,7 @@ const TAG_FAMILIES:Readonly<Record<string,readonly Family[]>>={
  '高边开关':families('highSideSwitch'),
  'MCU/DSP':families('processor'),CAN:families('can'),'CAN-FD':families('can'),'隔离CAN':families('can'),'集成隔离电源的隔离CAN':families('can'),
  LIN:families('lin'),'RS-485':families('rs485'),'隔离RS485':families('rs485'),'集成隔离电源的隔离RS485':families('rs485'),'RS-232':families('rs232'),'隔离RS-232':families('rs232'),MLVDS:families('mlvds'),
- '隔离I2C':families('i2cInterface'),PHY:families('phy'),'T1-PHY':families('phy'),'以太网':families('phy','nic','switch'),SBC:families('sbc'),
+ '隔离I2C':families('i2cInterface'),PHY:families('phy'),'T1-PHY':families('phy'),'交换机':families('switch'),'以太网':families('phy','nic','switch'),SBC:families('sbc'),
  ADC:families('adc'),'隔离ADC':families('adc'),DAC:families('dac'),
  '运放':families('opamp'),'零漂运算放大器':families('opamp'),'高压运算放大器':families('opamp'),'低压运算放大器':families('opamp'),'差动放大器':families('opamp'),'对数放大器':families('opamp'),
  '放大器':families('opamp','currentAmp','instrumentAmp'),'电流检测放大器':families('currentAmp'),'仪表放大器':families('instrumentAmp'),'隔离放大器':families('opamp','currentAmp','instrumentAmp'),
@@ -38,7 +38,7 @@ export function catalogDeviceFamilies(p:DeviceRecord):readonly Family[]{
  const cells=String(p._params||'');
  if(/mcu|dsp|微控制器|单片机/.test(s)||/(?:^|\|)\s*集成度\s*[:：]\s*MCU\b/i.test(String(p._params||'')))return families('processor');
  if(/高边开关|high[- ]?side.*switch/.test(s))return families('highSideSwitch');
- if(/交换机|switch/.test(s))return families('switch');
+ if(/交换机|以太网交换|ethernetswitch|tsnswitch/.test(s))return families('switch');
  if(/网卡|ethernetcontroller/.test(s))return families('nic');
  if(/phy|物理层/.test(s))return families('phy');
  if(/sbc|系统基础芯片/.test(s))return families('sbc');
@@ -115,7 +115,7 @@ export function primaryDeviceTags(tags:readonly string[],meta:readonly {tag:stri
  * subtype, numeric capability or complete requirement. Called only for a main
  * category in the scorer; internal peripheral matching stays separate.
  */
-const COARSE_IDENTITY_TAGS=new Set(['数字功率监测器','高边开关','MCU/DSP','CAN','LIN','RS-485','RS-232','MLVDS','SBC','PHY','以太网','ADC','DAC','运放','放大器','比较器','仪表放大器','电流检测放大器','数字隔离器','栅极驱动','马达驱动','LDO','DCDC','电压基准','电流传感器','温度传感器','位置传感器','速度传感器','传感器接口','模拟开关','电平转换','IO扩展器','复位芯片']);
+const COARSE_IDENTITY_TAGS=new Set(['数字功率监测器','高边开关','MCU/DSP','CAN','LIN','RS-485','RS-232','MLVDS','SBC','PHY','交换机','以太网','ADC','DAC','运放','放大器','比较器','仪表放大器','电流检测放大器','数字隔离器','栅极驱动','马达驱动','LDO','DCDC','电压基准','电流传感器','温度传感器','位置传感器','速度传感器','传感器接口','模拟开关','电平转换','IO扩展器','复位芯片']);
 export function catalogProvesPrimaryClass(product:DeviceRecord,tag:string):boolean{
  const section=String(product._section||'');
  if(tag==='降压'||tag==='升压')return catalogDeviceFamilies(product).includes('dcdc')&&(tag==='降压'?/降压|\bbuck\b/i:/升压|\bboost\b/i).test(section)&&!(/升降压|buck[ -]?boost/i.test(section));

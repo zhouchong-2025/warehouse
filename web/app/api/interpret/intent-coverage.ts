@@ -1,3 +1,13 @@
+import {sourceMeasurements} from './selection-spec';
+
+/** Remove only the outer positive request/question. Negations, alternatives
+ * and technical qualifiers in the interior remain part of the claim. */
+export function selectionClauseBody(source:string):string {
+  return source.trim()
+    .replace(/^(?:请问\s*)?(?:(?:有没有|有无|是否有|能否提供|能不能提供|有(?!源)|我需要|需要|想要|要求|要|需|得是|必须是)\s*)/, '')
+    .replace(/(?:的)?(?:吗|么|呢)?[？?。！!]*$/, '').trim();
+}
+
 export function selectionRequestOnly(source:string):boolean{
   return /^(?:请|帮我)?(?:选哪[颗款]|推荐哪[颗款]|给[个一]推荐|选型建议|(?:推荐|给出|提供)(?:具体|可用|合适)?(?:型号|料号)|推荐|有吗|有没有|有(?:现成|可用|对应|合适)型号吗)[？?。！!]*$/.test(source.replace(/\s/g,''));
 }
@@ -43,4 +53,22 @@ export function uncoveredQuantityFragments(query: string, sources: string[]): st
     if (/[年月日颗款个]$/u.test(source)) return false;
     return /[\d\p{Script=Han}]/u.test(residual.slice(start, start + source.length));
   }).map(match => match[0]))];
+}
+
+
+// A bare quote such as “5V” cannot establish which of two occurrences the
+// model owns. A longer quote anchors the electrical role and its quantity.
+export function uncoveredMeasurementSources(query:string, sources:string[]):string[] {
+  const anchors = sources.filter(source => {
+    const first = query.indexOf(source);
+    return source && first >= 0 && query.indexOf(source, first + 1) < 0;
+  });
+  const residual = uncoveredCharacters(query, anchors);
+  return [...query.matchAll(/[^，,；;。！？!?\n]+/g)].flatMap(clause => {
+    const start = clause.index!;
+    const missing = sourceMeasurements(clause[0]).some(value =>
+      residual.slice(start + value.start, start + value.end).trim() !== '');
+    const qualification = /[<>≥≤℃°]|\b(?:AEC|ASIL|ISO|IEEE)\b/i.test(residual.slice(start, start + clause[0].length));
+    return missing || qualification ? [clause[0].trim()] : [];
+  });
 }

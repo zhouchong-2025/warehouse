@@ -36,6 +36,13 @@
         "3peak.com"
       ],
       "displayName": "思瑞浦"
+    },
+    "yutai-updates": {
+      "manufacturerId": "yutai",
+      "domains": [
+        "motor-comm.com"
+      ],
+      "displayName": "裕太微"
     }
   }
 }

@@ -510,6 +510,8 @@ export function sourcesForMatchedTag(product: SourcedProduct, tag: string): Veri
         }
       }
     }
+  } else if (tag === '交换机' && available.some(f=>f.scope==='self' && f.field==='description_cell' && /^(?:车规级)?以太网交换(?:控制器|芯片|机)$/.test(f.publishedValue || ''))) {
+    relevant = available.filter(f=>f.scope==='self' && f.field==='description_cell' && /^(?:车规级)?以太网交换(?:控制器|芯片|机)$/.test(f.publishedValue || ''));
   } else if (tag === '车规AEC-Q100') {
     relevant = available.filter(f => f.field === 'grade');
   } else if (tag === 'AEC-Q100符合声明' || tag === 'AEC-Q100认证') {

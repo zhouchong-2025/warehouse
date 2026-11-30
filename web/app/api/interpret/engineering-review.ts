@@ -1,4 +1,6 @@
-import {reuseCompletedDecision,type ExecutionReuseContext} from '../../../lib/execution-decision-reuse';
+import {createHash} from 'node:crypto';
+import {deepSeekRequestOptions} from '../../../lib/deepseek-policy';
+import {completedDecisionSlot,type ExecutionReuseContext} from '../../../lib/execution-decision-reuse';
 import {requirementOptional} from './execution-contract';
 import { FAE_ENGINEERING_KNOWLEDGE } from './fae-knowledge';
 import { PROJECT_QUALIFICATION_POLICY, ordinaryAutomotiveSource } from './qualification-policy';
@@ -45,13 +47,35 @@ export async function reviewEngineeringCandidates(understanding:EngineeringUnder
   const candidates:EngineeringCandidateReview[]=[];
   let failedBatches=0;
   const optimized=process.env.FAE_COST_OPTIMIZED_ENABLED==='1';
+  const prompt=REVIEW_PROMPT+(optimized?'\n逐项reason只写该型号特有依据或缺口，尽量80字以内但不可省略关键工况；所有型号和需求ID仍须完整返回。':'');
+  const reviewContext=reuse?.enabled?{
+    kind:'candidate_review_row_v1',prompt,understanding,model:deepSeekRequestOptions(),
+    credential:createHash('sha256').update(key).digest('hex'),
+  }:undefined;
+  const slots=new Map(inputs.map(input=>[input,reviewContext&&completedDecisionSlot<EngineeringCandidateReview>(reuse,
+    {...reviewContext,input},row=>checkEngineeringReview({candidates:[row]},understanding,[input])!==null)]));
+  const counters=reuse?.enabled&&reuse.metrics?(reuse.metrics.candidateReview??={hits:0,misses:0}):undefined;
+  const remaining=inputs.filter(input=>{
+    const slot=slots.get(input);
+    if(!slot)return true;
+    const cached=slot.read();
+    const checked=cached&&checkEngineeringReview({candidates:[cached]},understanding,[input]);
+    if(checked){if(counters)counters.hits++;candidates.push(checked[0]);return false;}
+    if(counters)counters.misses++;
+    return true;
+  });
+  const accept=(row:EngineeringCandidateReview,input:EngineeringCandidateEvidence)=>{
+    // Reattach owned sources from the current packet on every hit.
+    const requirements=row.requirements.map(({id,status,reason,factIds})=>({id,status,reason,factIds}));
+    slots.get(input)?.remember({pn:row.pn,vendor:row.vendor,summary:row.summary,requirements});
+    candidates.push(row);
+  };
   const reviewBatch=async(batch:EngineeringCandidateEvidence[]):Promise<void>=>{
     try{
-      const prompt=REVIEW_PROMPT+(optimized?'\n逐项reason只写该型号特有依据或缺口，尽量80字以内但不可省略关键工况；所有型号和需求ID仍须完整返回。':'');
       const payload=compactModelEvidence({understanding,candidates:batch});
-      const {value:raw}=await reuseCompletedDecision(reuse,{kind:'candidate_review',prompt,payload},async()=>
-        engineeringModelCall(key,fetcher,prompt,payload,6000,batch.length>2?45000:25000),
-        value=>checkEngineeringReview(value,understanding,batch)!==null);
+      reuse?.signal?.throwIfAborted();
+      const raw=await engineeringModelCall(key,fetcher,prompt,payload,6000,batch.length>2?45000:25000);
+      reuse?.signal?.throwIfAborted();
       const checked=checkEngineeringReview(raw,understanding,batch);
       if(!checked){
         if(!optimized || batch.length<=2) throw new Error('candidate review invalid');
@@ -61,24 +85,27 @@ export async function reviewEngineeringCandidates(understanding:EngineeringUnder
             (row as EngineeringCandidateReview | null)?.vendor===input.vendor &&
             (row as EngineeringCandidateReview | null)?.pn===input.pn) : [];
           const valid = checkEngineeringReview({candidates:rows},understanding,[input]);
-          if(valid)candidates.push(...valid);
+          if(valid)accept(valid[0],input);
           return !valid;
         });
         for(let i=0;i<missing.length;i+=2)await reviewBatch(missing.slice(i,i+2));
         return;
       }
-      candidates.push(...checked);
+      for(const row of checked)accept(row,batch.find(input=>input.pn===row.pn&&input.vendor===row.vendor)!);
     }catch{
+      reuse?.signal?.throwIfAborted();
       if(optimized&&batch.length>2){await reviewBatch(batch.slice(0,2));await reviewBatch(batch.slice(2));}
       else failedBatches++;
     }
   };
-  for(let i=0;i<inputs.length;){
-    const proposed=inputs.slice(i,i+4);
+  for(let i=0;i<remaining.length;){
+    const proposed=remaining.slice(i,i+4);
     const size=optimized&&understanding.requirements.length<=10&&JSON.stringify(compactModelEvidence({understanding,candidates:proposed})).length<=45000?4:2;
-    const batch=inputs.slice(i,i+size);i+=batch.length;await reviewBatch(batch);
+    const batch=remaining.slice(i,i+size);i+=batch.length;await reviewBatch(batch);
   }
-  return {status:failedBatches?'unavailable':'reviewed',candidates,note:failedBatches
+  const byModel=new Map(candidates.map(row=>[JSON.stringify([row.vendor,row.pn]),row]));
+  const ordered=inputs.flatMap(input=>{const row=byModel.get(JSON.stringify([input.vendor,input.pn]));return row?[row]:[];});
+  return {status:failedBatches?'unavailable':'reviewed',candidates:ordered,note:failedBatches
     ?`候选综合审阅部分未完成：已保留 ${candidates.length}/${inputs.length} 款有效审阅；未完成型号仍标待核，不会视为满足。`
     :'模型综合审阅只提示适用边界和风险；不会覆盖程序核验或将缺证项升级为满足。'};
 }

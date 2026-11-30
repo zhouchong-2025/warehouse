@@ -1,5 +1,7 @@
+import {INTENT_CONTRACT_VERSION} from './fae-intent';
 import {hasExactClauseProof} from './requirement-ledger';
 import {catalogRowChecks,mandatoryIdentity,provesIdentity} from './catalog-row-checks';
+import {withoutUnscopedDecisions} from './scoped-requirement-checks';
 import {finalizeSelectionIntegrity} from './selection-integrity';
 import {compareEvidenceCoverage,evidenceMatchSummary,orderComparableReadings} from './evidence-ranking';
 import type {ExecutionReuseContext} from '../../../lib/execution-decision-reuse';
@@ -13,6 +15,7 @@ import type { WholeQueryPlan } from './whole-query-plan';
 import {loadProductKnowledge,searchProductKnowledge,packetSummary,packetFacts} from './product-knowledge';
 import { auditRequirementExecution,reusableEngineeringContract,pendingNumericScreens } from './execution-contract';
 import { researchConflictChecks } from './research-feedback';
+import {planPostScreenRecovery,reuseReviewsAfterExactCheck,type RecoveryAudit} from './post-screen-recovery';
 import {selectionModelLimitNotice,selectionModelUsage} from '../../../lib/selection-model-usage';
 import {reuseSelection,selectionReuseKey} from '../../../lib/selection-result-reuse';
 import {deepSeekRequestOptions} from '../../../lib/deepseek-policy';
@@ -122,11 +125,11 @@ const frozenSearches=new WeakMap<typeof fetch,Map<string,FrozenSearch>>();
 const pendingContracts=new WeakMap<typeof fetch,Map<string,Promise<void>>>();
 export async function searchWholeQuery(query:string,releaseId:string,vendor:string|null,key:string,fetcher:typeof fetch=fetch,signal?:AbortSignal){
   const options=deepSeekRequestOptions();
-  const flags=['FAE_ENGINEERING_PIPELINE_ENABLED','FAE_INDEPENDENT_INTENT_ENABLED','FAE_RESEARCH_LOOP_ENABLED','FAE_SEMANTIC_AUDIT_ENABLED','FAE_AUTO_EVIDENCE_ENABLED','ONLINE_EVIDENCE_ENABLED','FAE_AGENT_RETRIEVAL_ENABLED','FAE_COST_OPTIMIZED_ENABLED','FAE_EXECUTION_DECISION_REUSE','FAE_LOCAL_BINDING_REPAIR_ENABLED'].map(k=>[k,process.env[k]||'']);
-  const cacheKey=selectionReuseKey({query,releaseId,vendor,credentialScope:selectionReuseKey(key),options,flags});
+  const flags=['FAE_ENGINEERING_PIPELINE_ENABLED','FAE_INDEPENDENT_INTENT_ENABLED','FAE_RESEARCH_LOOP_ENABLED','FAE_SEMANTIC_AUDIT_ENABLED','FAE_AUTO_EVIDENCE_ENABLED','ONLINE_EVIDENCE_ENABLED','FAE_AGENT_RETRIEVAL_ENABLED','FAE_COST_OPTIMIZED_ENABLED','FAE_EXECUTION_DECISION_REUSE','FAE_LOCAL_BINDING_REPAIR_ENABLED','FAE_POST_SCREEN_RECOVERY_ENABLED'].map(k=>[k,process.env[k]||'']);
+  const cacheKey=selectionReuseKey({contractVersion:INTENT_CONTRACT_VERSION,query,releaseId,vendor,credentialScope:selectionReuseKey(key),options,flags});
   const canReuseIntent=process.env.FAE_MODEL_RESULT_REUSE!=='0';
   const canReuse=canReuseIntent&&process.env.FAE_AUTO_EVIDENCE_ENABLED!=='1';
-  const intentKey=selectionReuseKey({query,releaseId,credentialScope:selectionReuseKey(key),options,flags});
+  const intentKey=selectionReuseKey({contractVersion:INTENT_CONTRACT_VERSION,query,releaseId,credentialScope:selectionReuseKey(key),options,flags});
   let intents=frozenSearches.get(fetcher);if(!intents){intents=new Map();frozenSearches.set(fetcher,intents);}
   for(const[k,v]of intents)if(v.expires<=Date.now())intents.delete(k);
   let pending=pendingContracts.get(fetcher);if(!pending){pending=new Map();pendingContracts.set(fetcher,pending);}
@@ -178,12 +181,17 @@ async function executeWholeQuery(query: string, releaseId: string, vendor: strin
     faeResearch=await runFaeResearch({query:normalizedInput,understanding:u,documents:loadWikiDocuments(releaseId),products,key,fetcher,knowledgeIndex:loadProductKnowledge(releaseId),
       initial:{phase:'before_candidate_screening',instruction:'尚未执行字段筛选。依据完整需求主动检索全厂商资料、读取具体型号与脚注；字段暂不可表达的条件也继续查证，不能先认定没有候选。读取结果用于后续候选优先审阅，仍需逐条件核验。'},
       online:process.env.ONLINE_EVIDENCE_ENABLED==='1'&&process.env.ONLINE_EVIDENCE_TOKEN?manufacturerResearch(releaseId,u,products,fetcher):undefined});
-    for(const ref of faeResearch.references){
-      if(ref.pn&&ref.vendor&&products.some(p=>(p as Record<string,unknown>).part_number===ref.pn&&p.__vendor===ref.vendor))agent!.prioritized.add(`${ref.vendor}:${ref.pn}`);
-      for(const mention of ref.modelMentions||[])if(products.some(p=>(p as Record<string,unknown>).part_number===mention.pn&&p.__vendor===mention.vendor))agent!.prioritized.add(`${mention.vendor}:${mention.pn}`);
-    }
     const revised=await researchDirection(normalizedInput,u,faeResearch,key,fetcher);
-    return revised&&JSON.stringify(revised.requirements)===JSON.stringify(u.requirements)?revised:u;
+    const accepted=revised&&JSON.stringify(revised.requirements)===JSON.stringify(u.requirements)?revised:undefined;
+    const revisedCategories=accepted?.architectures.slice(u.architectures.length).flatMap(a=>a.categoryTags)||[];
+    for(const ref of faeResearch.references){
+      const mentioned=[...(ref.pn&&ref.vendor?[{pn:ref.pn,vendor:ref.vendor}]:[]),...(ref.modelMentions||[])];
+      for(const mention of mentioned){
+        const model=products.find(p=>(p as Record<string,unknown>).part_number===mention.pn&&p.__vendor===mention.vendor);
+        if(model&&(!ref.explorationOnly||revisedCategories.length&&matchesMainDeviceIdentity(model as Parameters<typeof matchesMainDeviceIdentity>[0],revisedCategories)))agent!.prioritized.add(`${mention.vendor}:${mention.pn}`);
+      }
+    }
+    return accepted||u;
   }}:undefined;
   let r=await searchNormalizedWholeQuery(normalizedInput,releaseId,vendor,key,fetcher,frozen?{understanding:structuredClone(frozen.understanding),seedPlan:agentMode?undefined:structuredClone(frozen.plan),reviewLimit:4}:undefined,agent,u=>{immutableContract ||= structuredClone(u);});
   if(!agentMode&&'engineeringUnderstanding'in r&&r.engineeringUnderstanding)onContract?.(r.engineeringUnderstanding,'executionAudit'in r&&r.executionAudit?.status==='partial'?undefined:'executionPlan'in r?r.executionPlan:undefined);
@@ -207,11 +215,51 @@ async function executeWholeQuery(query: string, releaseId: string, vendor: strin
       }
     }catch{faeResearch={status:'unavailable',summary:'本次资料研究未完成；原检索结果及原始条件保持。',rounds:0,trace:[],findings:[],references:[]};}
   }
+  const feedbackProducts=faeResearch||understanding&&r.results.length?new Map(loadAllVendors(releaseId).flatMap(v=>v.products.map(p=>[`${v.slug}:${p.part_number}`,{...p,__vendor:v.slug}] as const))):new Map();
+  let postScreenRecovery:RecoveryAudit|undefined;
+  if(agentMode&&process.env.FAE_POST_SCREEN_RECOVERY_ENABLED!=='0'&&understanding?.intentMode==='independent_fae'&&understanding.taskKind==='selection'
+    &&r._debug.planStatus==='validated'&&'executionPlan'in r&&r.executionPlan&&r.executionAudit){
+    if(!feedbackProducts.size)for(const v of loadAllVendors(releaseId))for(const p of v.products)feedbackProducts.set(`${v.slug}:${p.part_number}`,{...p,__vendor:v.slug});
+    const recovery=planPostScreenRecovery({query:normalizedInput,releaseId,vendor,understanding,plan:r.executionPlan,
+      execution:r.executionAudit,rows:r.results,leads:r.researchLeads,excluded:r.screeningExcluded,products:feedbackProducts,knowledge:loadProductKnowledge(releaseId),research:faeResearch});
+    postScreenRecovery=recovery?.trace;
+    if(recovery?.shouldRerun&&postScreenRecovery){
+      const original=r;
+      postScreenRecovery.passes=1;
+      const review=reuseReviewsAfterExactCheck(r.engineeringReview,recovery.mechanicalSupport);
+      const candidate=await searchNormalizedWholeQuery(normalizedInput,releaseId,vendor,key,fetcher,{understanding,reviewLimit:0,
+        seedPlan:recovery.plan,seedReview:review,recoveryPriorities:new Set([...agent!.prioritized,...recovery.prioritized])}).catch(()=>{
+        throwIfSelectionCancelled(executionReuse?.signal);
+        return undefined;
+      });
+      const sameModel=(a:{pn:string;vendor:string},b:{pn:string;vendor:string})=>a.pn===b.pn&&a.vendor===b.vendor;
+      const improvedBranches=new Set(candidate&&'executionPlan'in candidate?candidate.results.filter(row=>row.tier===1
+        &&row.requirementLedger?.entries.filter(e=>e.required).every(e=>e.status==='supported')
+        &&!original.results.some(old=>sameModel(old,row)&&old.tier===1)).map(row=>row.branch):[]);
+      if(candidate&&'executionPlan'in candidate&&candidate._debug.planStatus==='validated'&&candidate.engineeringUnderstanding===understanding
+        &&!candidate.results.some(row=>original.screeningExcluded.some(old=>sameModel(old,row)))
+        &&original.results.every(row=>candidate.results.some(next=>sameModel(next,row)&&next.tier<=row.tier)
+          ||candidate.screeningExcluded.some(excluded=>sameModel(excluded,row))
+          ||row.tier===2&&improvedBranches.has(row.branch)&&!candidate.results.some(next=>sameModel(next,row)))){
+        const leads=[...candidate.researchLeads,...original.researchLeads];
+        const unique=leads.filter((row,index)=>leads.findIndex(other=>sameModel(other,row))===index
+          &&!candidate.results.some(other=>sameModel(other,row))&&!candidate.screeningExcluded.some(other=>sameModel(other,row)));
+        const excluded=[...candidate.screeningExcluded,...original.screeningExcluded.filter(row=>!candidate.screeningExcluded.some(other=>sameModel(other,row)))];
+        r={...candidate,screeningExcluded:excluded,researchLeads:unique,sourceAccess:{...candidate.sourceAccess,researchLeads:unique.length},
+          _debug:{...candidate._debug,planningAttempts:original._debug.planningAttempts,planningIssues:original._debug.planningIssues}};
+        postScreenRecovery.status='applied';
+        postScreenRecovery.reason='已用同库逐型号证据按原始条件重筛一次，仍缺证的条件继续待核';
+      }else{
+        postScreenRecovery.status='kept_original';
+        postScreenRecovery.reason='重筛结果未通过原条件和既有结果一致性检查，已保留首轮结果';
+      }
+    }
+  }
   // Independent research findings must reach the affected card, not remain buried in prose.
   // One deterministic re-screen after independent source review. Reuse the
   // same frozen meaning/plan and original model evidence review: no new model
   // interpretation, no catalog mutation, no promotion of source_support to fact.
-  if(faeResearch?.findingsReview==='reviewed'&&'engineeringUnderstanding'in r&&r.engineeringUnderstanding&&'engineeringReview'in r&&r.engineeringReview&&'executionPlan'in r&&r.results.length===0){
+  if(!postScreenRecovery?.passes&&faeResearch?.findingsReview==='reviewed'&&'engineeringUnderstanding'in r&&r.engineeringUnderstanding&&'engineeringReview'in r&&r.engineeringReview&&'executionPlan'in r&&r.results.length===0){
     const reconciled=reconcileReviewWithResearch(r.engineeringReview,faeResearch);
     if(reconciled.changed.length){
       const rescored=await searchNormalizedWholeQuery(normalizedInput,releaseId,vendor,key,fetcher,{understanding:r.engineeringUnderstanding,reviewLimit:0,
@@ -220,7 +268,6 @@ async function executeWholeQuery(query: string, releaseId: string, vendor: strin
       if(restored.length&&'executionPlan'in rescored&&'sourceAccess'in rescored)r={...rescored,results:restored,sourceAccess:{...rescored.sourceAccess,selectedCandidates:restored.length}};
     }
   }
-  const feedbackProducts=faeResearch||understanding&&r.results.length?new Map(loadAllVendors(releaseId).flatMap(v=>v.products.map(p=>[`${v.slug}:${p.part_number}`,{...p,__vendor:v.slug}] as const))):new Map();
   const feedbackRows=r.results.map(row=>{
     const feedback=faeResearch&&understanding?researchConflictChecks(understanding,faeResearch,String(row.pn),String(row.vendor),feedbackProducts.get(`${row.vendor}:${row.pn}`)):[];
     if(!feedback.length)return row;
@@ -239,12 +286,13 @@ async function executeWholeQuery(query: string, releaseId: string, vendor: strin
   // The final guard reprojects the ledger and reapplies evidence coverage ranking after feedback.
   const hasResearchRisk=feedbackRows.some(row=>row.pendingChecks.some(c=>c.blocksMatch&&c.attention==='possible_mismatch'));
   const result={...r,...(agentMode?{agentRetrieval:{phase:'before_screening',status:faeResearch?.status||'not_started',prioritizedModels:[...agent!.prioritized]}}:{}),results:feedbackRows,...(hasResearchRisk?{confidence:'medium',constraintBanner:r.constraintBanner+' 资料独立复核发现可能不满足的型号，已降级并后置，具体冲突与原文见卡片。'}:{}),...(faeResearch?{faeResearch}:{}),...('researchLeads'in r?{researchLeads:r.researchLeads.map(lead=>({...lead,pendingChecks:faeResearch&&understanding?researchConflictChecks(understanding,faeResearch,lead.pn,lead.vendor,feedbackProducts.get(`${lead.vendor}:${lead.pn}`)):[]}))}:{})};
-  const finalized=finalizeSelectionIntegrity(result,releaseId,immutableContract||understanding,(vendor,pn)=>{const product=feedbackProducts.get(`${vendor}:${pn}`);return product?sourceFactsForProduct(product).map(f=>f.source):[];});
+  const finalized=finalizeSelectionIntegrity({...result,...(postScreenRecovery?{postScreenRecovery}:{} )},releaseId,immutableContract||understanding,(vendor,pn)=>{const product=feedbackProducts.get(`${vendor}:${pn}`);return product?sourceFactsForProduct(product).map(f=>f.source):[];});
   return normalizedInput===query?finalized:{...finalized,querySpec:{...r.querySpec,originalText:query,inputNormalization:'已按兼容白名单处理全角字符、排版空白、工程连字符/比较符、数值链接与转义；原文保留在originalText，偏移位置对应规范化text'}};
 }
 type AgentRetrieval={executionReuse?:ExecutionReuseContext;prioritized:Set<string>;beforeScreening:(u:EngineeringUnderstanding)=>Promise<EngineeringUnderstanding>};
-export async function searchNormalizedWholeQuery(query: string, releaseId: string, vendor: string | null, key: string, fetcher: typeof fetch, moduleContext?:{understanding:EngineeringUnderstanding;reviewLimit:number;seedPlan?:WholeQueryPlan;seedReview?:EngineeringReview},agent?:AgentRetrieval,contractSink?:(u:EngineeringUnderstanding)=>void) {
+export async function searchNormalizedWholeQuery(query: string, releaseId: string, vendor: string | null, key: string, fetcher: typeof fetch, moduleContext?:{understanding:EngineeringUnderstanding;reviewLimit:number;seedPlan?:WholeQueryPlan;seedReview?:EngineeringReview;recoveryPriorities?:ReadonlySet<string>},agent?:AgentRetrieval,contractSink?:(u:EngineeringUnderstanding)=>void) {
   const knowledge=loadProductKnowledge(releaseId);
+  const prioritized=moduleContext?.recoveryPriorities??agent?.prioritized;
   let wikiContext: ReturnType<typeof buildWikiLLMContext> = [];
   try { wikiContext = buildWikiLLMContext(searchWikiDocuments(query, loadWikiDocuments(releaseId), 3)); }
   catch { /* Missing Wiki context cannot create product evidence. */ }
@@ -443,7 +491,8 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
     const focus=mandatoryIdentity(engineeringUnderstanding||undefined,branch.must.map(t=>t.tag));
     const focused=focus?branchProducts.filter(p=>provesIdentity(p,focus)):[];
     const scored = scoreByConstraints(focus?focused:branchProducts, must, nice, must.map(tag => planMeta(tag,
-      branchRequirements.find(item => item.tag === tag))), query);
+      branchRequirements.find(item => item.strength === 'must' && item.tag === tag))), query,
+      branchRequirements.filter(item => item.strength === 'nice' && item.kind === 'parameter'));
     // Record hard row conflicts even when a different missing condition would
     // otherwise send the part straight to research. Keep alternatives branch-local.
     const rowChecks=new Map<typeof scored[number],PendingEvidenceCheck[]>();
@@ -462,7 +511,8 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
     for(const score of eligible.filter(item=>item.categoryHit&&!item.fullMatch&&!supportedPartialLead(item,branchRequirements)
       &&item.mustMiss.length>0&&item.mustMiss.every(tag=>item.mustUnknown.includes(tag)))){
       sourceAccess.coreEvidenceGaps++;
-      const pendingChecks=evaluatePendingEvidence(score.product,plan,index,engineeringUnderstanding||undefined);
+      const rawChecks=evaluatePendingEvidence(score.product,plan,index,engineeringUnderstanding||undefined);
+      const pendingChecks=engineeringUnderstanding?withoutUnscopedDecisions(rawChecks,engineeringUnderstanding):rawChecks;
       if(!pendingChecks.some(c=>c.blocksMatch&&c.status==='contradicted')&&sourceFactsForProduct(score.product).length){
         const id=`${score.product.__vendor}:${score.product.part_number}`;
         if(!research.has(id)||research.get(id)!.score.score<score.score)research.set(id,{score,branch:index,pendingChecks});
@@ -484,13 +534,14 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
     // Include an exact research hit for adjudication even if its numeric screen is
     // incomplete. It still needs the right primary class and positive row evidence.
     const ranked = eligible.filter(item => item.fullMatch || supportedPartialLead(item, branchRequirements)
-      || item.categoryHit && agent?.prioritized.has(`${item.product.__vendor}:${item.product.part_number}`)
-        && item.mustMiss.every(tag=>item.mustUnknown.includes(tag)) && engineeringUnderstanding
-        && rowChecks.get(item)?.some(c=>c.blocksMatch&&c.status==='supported'&&c.proofKey==='catalog.completeClause'))
-      .sort((a,b)=>Number(agent?.prioritized.has(`${b.product.__vendor}:${b.product.part_number}`))-Number(agent?.prioritized.has(`${a.product.__vendor}:${a.product.part_number}`))||b.score-a.score);
+      || item.categoryHit && item.mustMiss.every(tag=>item.mustUnknown.includes(tag))
+        && rowChecks.get(item)?.some(c=>c.blocksMatch && c.status==='supported' && c.proofKey==='catalog.completeClause' &&
+          (prioritized?.has(`${item.product.__vendor}:${item.product.part_number}`) ||
+            branchRequirements.some(tag=>item.mustMiss.includes(tag.tag) && tag.engineeringRequirementId===c.requirementId))))
+      .sort((a,b)=>Number(!!prioritized?.has(`${b.product.__vendor}:${b.product.part_number}`))-Number(!!prioritized?.has(`${a.product.__vendor}:${a.product.part_number}`))||b.score-a.score);
     for (const score of ranked) {
       const id = `${score.product.__vendor}:${score.product.part_number}`;
-      const pendingChecks = evaluatePendingEvidence(score.product, plan, index,engineeringUnderstanding||undefined);
+      let pendingChecks = evaluatePendingEvidence(score.product, plan, index,engineeringUnderstanding||undefined);
       if(engineeringUnderstanding)pendingChecks.push(...(rowChecks.get(score)??catalogRowChecks(score.product,engineeringUnderstanding)));
       if(motorTypeGap)pendingChecks.push({...motorTypeGap,status:'unknown',blocksMatch:true,statusText:'负载类型适配待核验',evidence:[]});
       for (const tag of score.mustUnknown) {
@@ -513,7 +564,7 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
         pendingChecks.push({ source: hypothesis.source, summaryOfRequirementIds:engineeringUnderstanding?.requirements.map(r=>r.id), status: 'unknown', blocksMatch: true, statusText: '按用途提供的候选方向',
           reason: `器件品类仍是搜索假设：${hypothesis.tag}。${hypothesis.reason}；已按这一方向继续检索，这不是对原句数值条件的否定，最终方案仍按逐型号参数与应用证据核验`, evidence: [] });
       }
-      if(engineeringUnderstanding)pendingChecks.push(...evaluateEvidenceQueries(score.product,engineeringUnderstanding));
+      if(engineeringUnderstanding)pendingChecks=withoutUnscopedDecisions([...pendingChecks,...evaluateEvidenceQueries(score.product,engineeringUnderstanding)],engineeringUnderstanding);
       const conflicts = pendingChecks.filter(check => check.blocksMatch && check.status === 'contradicted');
       if (conflicts.length) {
         rejected.set(id, { pn: String(score.product.part_number), vendor: String(score.product.__vendor),
@@ -573,7 +624,8 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
   }
   const reviewDeferred:PlannedCandidate[]=[];
   const executionDeferred:PlannedCandidate[]=[];
-  await supplementCandidateEvidence(selected,releaseId,fetcher);
+  let missingRequiredEvidence=0;
+  if(!moduleContext?.recoveryPriorities)await supplementCandidateEvidence(selected,releaseId,fetcher);
   if(engineeringUnderstanding)for(const item of selected){
     const packet=knowledge.packets.get(`${item.score.product.__vendor}:${item.score.product.part_number}`);
     const reviewed=engineeringReview?.candidates.find(c=>c.pn===item.score.product.part_number&&c.vendor===item.score.product.__vendor);
@@ -595,6 +647,12 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
       && required.some(e=>e.status!=='supported') && !required.some(e=>e.status==='supported'&&(e.evidence.length||e.observations.some(c=>c.onlineCitations?.length)));
     const conflicts=selected[i].pendingChecks.filter(c=>c.blocksMatch&&c.status==='contradicted');
     if(conflicts.length){const p=selected[i].score.product;screeningExcluded.push({pn:String(p.part_number),vendor:String(p.__vendor),reasons:conflicts.map(c=>c.reason),evidence:conflicts.flatMap(c=>c.evidence)});selected.splice(i,1);}
+    else if(ledger?.entries.some(e=>e.evidenceAdmissionMissing ||
+      e.required && !e.comparisonMetric && e.status!=='supported' &&
+      engineeringUnderstanding?.answerRequests?.some(r=>r.requirementId===e.requirementId && r.mode==='require'))){
+      missingRequiredEvidence++;
+      selected.splice(i,1);
+    }
     else if(executionAudit?.items.some(e=>e.branch===selected[i].branch&&e.required&&e.status==='execution_failed'&&!hasExactClauseProof(selected[i].requirementLedger,e.requirementId))){executionDeferred.push(selected[i]);selected.splice(i,1);}
     else if(onlyManufacturerSupported||reviewDeferrals.has(selected[i].branch)){reviewDeferred.push(selected[i]);selected.splice(i,1);}
   }
@@ -614,7 +672,9 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
   // deferred candidates and place a representative of each branch/manufacturer
   // first; the UI may collapse the rest but must not erase them.
   const deferredLeadPool=[...executionDeferred,...researchSelected,...reviewDeferred,...numericLeads];
-  const evidenceLeads=coverGroups(deferredLeadPool,deferredLeadPool.length,item=>`${item.branch}:${manufacturerGroup(item.score.product.__vendor)}`);
+  const requiresDocumentedStatistic=engineeringUnderstanding?.answerRequests?.some(r=>r.mode==='require');
+  const eligibleLeads=requiresDocumentedStatistic ? [] : deferredLeadPool;
+  const evidenceLeads=coverGroups(eligibleLeads,eligibleLeads.length,item=>`${item.branch}:${manufacturerGroup(item.score.product.__vendor)}`);
   sourceAccess.researchLeads=evidenceLeads.length;
   const unresolved = (!engineeringUnderstanding&&plan.unresolved.length>0)||!selected.length||selected.some(item => item.pendingChecks.some(check => check.blocksMatch && check.status !== 'supported'));
   const must = [...new Set(querySpec.requirements.filter(item => item.id.startsWith('plan-0-')
@@ -629,17 +689,28 @@ export async function searchNormalizedWholeQuery(query: string, releaseId: strin
     executionPlan:plan,planBranches: plan.branches, branchMatchCounts:branchMatchCounts.map((count,i)=>executionAudit?.blockedBranches.includes(i)?selected.filter(item=>item.branch===i).length:count), wikiHits: plannedWikiHits,
     retrievedWikiPaths: plannedWikiHits.map(hit => hit.path),
     constraintBanner: !selected.length
-      ? executionAudit?.status==='partial' && (executionDeferred.length || !screeningExcluded.length) ? `必要条件未成功执行筛选：${[...new Set(executionAudit.items.filter(i=>i.status==='execution_failed').map(i=>i.source))].join('、')}。其余条件继续核验，受影响型号列在资料线索中。`
+      ? requiresDocumentedStatistic ? '现有候选缺少所要求的原厂统计口径或未通过必要条件核验。'
+        : executionAudit?.status==='partial' && (executionDeferred.length || !screeningExcluded.length) ? `必要条件未成功执行筛选：${[...new Set(executionAudit.items.filter(i=>i.status==='execution_failed').map(i=>i.source))].join('、')}。其余条件继续核验，受影响型号列在资料线索中。`
         : reviewDeferred.length ? `已理解原始需求，但当前审阅未证实这些品类线索适用；${reviewDeferred.length}款尚未完成证明的型号已转到补查资料区，不作为候选。${screeningExcluded.length?`另有 ${screeningExcluded.length} 款存在已核验的硬条件冲突，见逐型号排除原因。`:''}`
         : screeningExcluded.length ? `需求已解析，现有目录中有 ${screeningExcluded.length} 款存在已核验的参数冲突，原因与来源见下方；其余资料不足项仍未证实，不能据此断言市场上没有方案。`
         : '需求已解析，但现有目录尚未找到可核验的候选；资料不足与无匹配需要分别补查，这不是模型发送失败。'
       : unresolved
       ? `以下是目录初筛资料候选，并非完整方案推荐；品类或少量参数命中不能证明适用。按原始必需条件的有证据满足数量从多到少排序，同等覆盖下风险项后置；待核不计为满足。每项缺证和可能不满足的条件见型号卡片。${screeningExcluded.length ? `已按型号证据及约束核验剔除 ${screeningExcluded.length} 款。` : ''}`
-      : selected.length ? `按 ${plan.branches.length} 种需求方案核验，找到 ${ordered.length} 款满足已表达条件的型号。`
+      : selected.some(item=>item.requirementLedger?.entries.some(e=>e.comparisonMetric)) ? `初筛保留 ${selected.length} 款。比较偏好按可用规格作参考，同表同口径内排序；未给出通过门槛。`
+        : selected.length ? `按 ${plan.branches.length} 种需求方案核验，找到 ${ordered.length} 款满足已表达条件的型号。`
         : '目录中未找到逐型号证据满足完整需求的型号；不能据此断定市场上没有对应方案。',
     screeningExcluded,
     sourceAccess,retrievalCoverage,productKnowledge:{version:1,releaseId,indexedProducts:knowledge.packets.size,candidates:selected.flatMap(({score})=>{const p=knowledge.packets.get(`${score.product.__vendor}:${score.product.part_number}`);return p?[packetSummary(p)]:[];})},
-    researchLeads:evidenceLeads.map(({score,branch,requirementLedger})=>({supportedConditions:requirementLedger?.entries.filter(e=>e.status==='supported').map(e=>e.source),pn:String(score.product.part_number),vendor:String(score.product.__vendor),
+    ...(engineeringUnderstanding?.answerRequests?.length?{answerCoverage:{
+      requests:engineeringUnderstanding.answerRequests.map(request=>({requirementId:request.requirementId,mode:request.mode,
+        matchingReadings:[...selected,...evidenceLeads].filter(row=>row.requirementLedger?.entries.some(e=>e.requirementId===request.requirementId &&
+          (e.readings?.length || e.referenceSpecifications?.length))).length})),
+      missingRequiredEvidence,
+    }}:{}),
+    researchLeads:evidenceLeads.map(({score,branch,requirementLedger})=>({
+      referenceSpecifications:requirementLedger?.entries.flatMap(entry=>entry.status==='unknown' ? (entry.referenceSpecifications||[])
+        .map(spec=>({...spec,requestedCondition:entry.source})) : []),
+      supportedConditions:requirementLedger?.entries.filter(e=>e.status==='supported').map(e=>e.source),pn:String(score.product.part_number),vendor:String(score.product.__vendor),
       missingConditions:executionAudit?.blockedBranches.includes(branch)?executionAudit.items.filter(i=>i.branch===branch&&i.status==='execution_failed').map(i=>i.source):score.mustUnknown.length?score.mustUnknown:['原始必要条件尚未被型号证据证实'],
       reason:executionAudit?.blockedBranches.includes(branch)?'必要条件的筛选执行未完成，仅供补查，不属于推荐候选。':reviewDeferrals.get(branch)||'关键数值缺少可执行的逐型号证据；保留原表供核对，未计入推荐或已匹配候选。',
       evidence:sourceFactsForProduct(score.product).map(f=>f.source)})),

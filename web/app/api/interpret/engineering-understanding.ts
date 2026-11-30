@@ -12,8 +12,12 @@ import { parsePlanContent } from './plan-content';
 import { CATEGORY_TAG_NAMES, categorySourceMatches, featureSourceMatches, getAllKnownTags } from './query_parser';
 import { PARAMETERS, sourceMeasurements } from './selection-spec';
 import type { WholeQueryPlan } from './whole-query-plan';
+import {attachRequirementScope,isRequirementScope,requirementScope,restrictUnscopedBinding,scopedEvidenceAllowed,scopedFieldAllowed,type RequirementScope} from './requirement-scope';
 
 export type EngineeringRequirement = {
+  scope?: RequirementScope;
+  comparisonField?:keyof typeof PARAMETERS;
+  comparisonDirection?:'lower'|'higher';
   comparisonMetric?:import('./comparison-goal').ComparisonMetric;
   id: string; source: string; object: string;
   role: 'supply' | 'regulated_output' | 'load' | 'measurement' | 'signal_interface' | 'resource' | 'environment' | 'mechanical' | 'capability';
@@ -36,6 +40,7 @@ export type EngineeringUnderstanding = {
   taskKind?: 'selection'|'solution'|'clarification'|'comparison'|'explanation'|'unsupported';
   catalogScope?:'covered'|'partial'|'outside';
   discardedModelContext?:string[];
+  answerRequests?:FaeIntent['answerRequests'];
   intentMode?:'independent_fae';
   originalArchitectures?:FaeIntent['architectures'];
   mappingResolutions?:import('./mapping-resolution').MappingResolution[];
@@ -129,6 +134,9 @@ export function checkEngineeringUnderstanding(raw: unknown, query: string, catal
       ||!['parameter','application','document','clarification'].includes(r.verification)
       ||!Array.isArray(r.searchFields)||r.searchFields.length>12||!r.searchFields.every(x=>str(x,60))
       ||r.searchFeatures!==undefined&&(!Array.isArray(r.searchFeatures)||r.searchFeatures.length>12||r.verification==='clarification'&&r.searchFeatures.length>0||!r.searchFeatures.every(t=>str(t,100)&&getAllKnownTags().has(t)&&!CATEGORY_TAG_NAMES.has(t))))return null;
+    if(r.scope!==undefined&&!isRequirementScope(r.scope))return null;
+    if(r.comparisonField!==undefined && (!Object.hasOwn(PARAMETERS,r.comparisonField) || r.comparisonMetric!=='other'
+      || !['lower','higher'].includes(r.comparisonDirection||'') || searchFieldRoleIssue(r.role,r.comparisonField)))return null;
     if(r.bindingDeclaration&&(!['parameter','application','document','clarification'].includes(r.bindingDeclaration.verification)||!Array.isArray(r.bindingDeclaration.fields)||!r.bindingDeclaration.fields.every(f=>str(f,60))||!Array.isArray(r.bindingDeclaration.features)||!r.bindingDeclaration.features.every(f=>str(f,100))))return null;
     if(r.bindingFailures&&(!Array.isArray(r.bindingFailures)||r.bindingFailures.length>40||!r.bindingFailures.every(f=>f&&['quantity','field_role','field_schema','proof_query','identity'].includes(f.stage)&&str(f.reason,1400)&&(f.field===undefined||str(f.field,60)))))return null;
     if(r.bindingDeferral&&(!str(r.bindingDeferral.reason,800)||!Array.isArray(r.bindingDeferral.declaredFields)||!r.bindingDeferral.declaredFields.every(f=>str(f,60))))return null;
@@ -147,7 +155,14 @@ export function checkEngineeringUnderstanding(raw: unknown, query: string, catal
     &&(q.requirementIds===undefined||Array.isArray(q.requirementIds)&&q.requirementIds.length<=40&&q.requirementIds.every(id=>ids.has(id)))
     &&(q.fields===undefined||Array.isArray(q.fields)&&q.fields.length<=12&&q.fields.every(f=>Object.hasOwn(PARAMETERS,f)))
     &&(q.scope!=='blocking'||!!q.requirementIds?.length&&q.requirementIds.every(id=>d.requirements.some(r=>r.id===id&&r.verification==='clarification')))))return null;
-  const requirements=d.requirements.filter(r=>!selectionRequestOnly(r.source)).map(r=>{
+  const requirements=d.requirements.filter(r=>!selectionRequestOnly(r.source)).map(attachRequirementScope).map(r=>{
+    const scope=requirementScope(r);
+    if(restrictUnscopedBinding(scope)&&r.verification!=='clarification'){
+      const searchFields=r.searchFields.filter(field=>scopedFieldAllowed(scope,field));
+      const evidenceQuery=r.evidenceQuery&&scopedEvidenceAllowed(scope,r.evidenceQuery.key)?r.evidenceQuery:undefined;
+      r={...r,verification:searchFields.length?'parameter':'document',identityCategory:undefined,searchFeatures:[],searchFields,evidenceQuery,
+        bindingDeclaration:r.bindingDeclaration||{verification:r.verification,fields:[...r.searchFields],features:[...(r.searchFeatures||[])]}};
+    }
     const {unmappedFields:_ignored,rejectedSearchFields:_rejected,...requirement}=r;
     const bindingDeclaration=r.bindingDeclaration||{verification:r.verification,fields:[...r.searchFields],features:[...(r.searchFeatures||[])]};
     const unmapped=r.searchFields.filter(field=>!Object.hasOwn(PARAMETERS,field));
@@ -366,19 +381,27 @@ export async function understandEngineering(query:string,key:string,fetcher:type
     const frozenIssues=compiled?.issues.length?compiled.issues:faeIntent?frozenIntentIssues(raw,faeIntent):[];
     const checked=frozenIssues.length?null:checkEngineeringUnderstanding(completeEngineeringContext(completeEngineeringRetrievalHints(completeEngineeringScope(raw),catalogSections),query,catalogSections,auditEnabled),query,catalogSections);
     if(checked){delete checked.bindingRepairs;if(bindingRepairs.length)checked.bindingRepairs=structuredClone(bindingRepairs);}
-    if(checked&&!faeIntent)delete checked.intentMode;
+    if(checked&&!faeIntent){
+      delete checked.intentMode;
+      delete checked.answerRequests;
+    }
     if(checked&&faeIntent){
       checked.intentMode='independent_fae';
       checked.requirements=checked.requirements.map(r=>({...r,necessity:faeIntent!.requirements.find(i=>i.id===r.id)!.necessity,
         knowledgeBasis:faeIntent!.requirements.find(i=>i.id===r.id)!.knowledgeBasis}));
     }
-    const quantityGaps=checked?uncoveredQuantityRequirements(query,checked):[];
+    const quantityGaps=checked&&!faeIntent?uncoveredQuantityRequirements(query,checked):[];
     const missing=checked?missingUnderstandingSources(query,checked):[];
     // Lexical coverage is a hint, not a second semantic classifier. An
     // independently reviewed task may retain application context in task rather
     // than repeat it as a capability. Quantities/qualification gaps still repair.
-    if(checked&&!quantityGaps.length&&(!missing.length||auditEnabled&&!hasUncoveredTechnicalValues(query,checked))){
+    if(checked&&!quantityGaps.length&&(faeIntent||!missing.length||auditEnabled&&!hasUncoveredTechnicalValues(query,checked))){
       if(!auditEnabled)return checked;
+      if(faeIntent && semanticRepairs && JSON.stringify(modelRaw)===JSON.stringify(previous)){
+        const error=new EngineeringStageError('semantic_validation');
+        error.validationIssues=issues;
+        throw error;
+      }
       // Separate context, no catalog suggestions or earlier reviewer conclusions.
       let audit:MeaningAudit|null=null;
       try{audit=checkMeaningAudit(await engineeringModelCall(key,fetcher,faeIntent?FAE_BINDING_AUDIT_PROMPT:MEANING_AUDIT_PROMPT,{...(faeIntent?{engineeringKnowledge:FAE_ENGINEERING_KNOWLEDGE,featureTags:[...getAllKnownTags()].filter(t=>!CATEGORY_TAG_NAMES.has(t)),evidenceSchema:EVIDENCE_SCHEMA,parameterDefinitions}:{}),catalogEntityKind,catalogCategoryDefinitions:CATALOG_CATEGORY_DEFINITIONS,...(faeIntent?{faeIntent}:{}),query,catalogContext:compactModelEvidence(catalogContext),understanding:checked,lexicalCoverageHints:missing,...(faeIntent?{bindingPhase:'declared_not_executed',recallDirections:checked.architectures.map((a,index)=>({index,kind:a.kind,categoryTags:a.categoryTags})),plannedBindings:checked.requirements.map(r=>({requirementId:r.id,verification:r.verification,searchFields:r.searchFields,searchFeatures:r.searchFeatures||[],identityCategory:r.identityCategory,identityBindingGap:r.identityBindingGap,evidenceQuery:r.evidenceQuery}))}:{retrievalEffects:checked.architectures.map((a,index)=>({index,kind:a.kind,categoryTags:a.categoryTags,usedAsActualCandidateFilter:a.kind==='single_device'&&checked.catalogScope!=='outside'}))}),coverageHintPolicy:'词面未覆盖只是线索。逐项核对是否真正遗漏技术要求；已在task中保留的纯应用场景、数量语气如一颗、提问套语不需要另建技术需求。不得忽略未记录的功能、否定、工况或定量条件。',projectConventions:['本项目用户已确认：一般车规等级诉求与AEC-Q100按同义解释；这不额外代表功能安全、某温度等级或已取得具体认证证书。']},3000),query,checked);}
@@ -388,12 +411,6 @@ export async function understandEngineering(query:string,key:string,fetcher:type
       previous=faeIntent?modelRaw:raw;issues=audit.issues.map(i=>`语义偏差（${i.kind}）：“${i.source}”：${i.reason}`);
       if(semanticRepairs++>=1){const error=new EngineeringStageError('semantic_validation');error.validationIssues=issues;throw error;}
       continue;
-    }
-    if(checked && quantityGaps.length && faeIntent){
-      // Binding cannot recover a condition absent from the already-frozen intent.
-      const error=new EngineeringStageError('understanding_validation');
-      error.validationIssues=quantityGaps.map(source=>`原始条件未被需求或待澄清问题覆盖：“${source}”。请核对这项数值和单位后再搜索。`);
-      throw error;
     }
     previous=faeIntent?modelRaw:raw;issues=checked?[...new Set([...quantityGaps,...missing])].map(source=>`原始条件未被需求或待澄清问题覆盖：“${source}”。须逐项补充对象、含义与工况；仅在方案说明中引用不算覆盖，不要放宽原条件。`)
       :frozenIssues.length?frozenIssues:engineeringUnderstandingIssues(raw,query,catalogSections);

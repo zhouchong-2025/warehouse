@@ -1,5 +1,6 @@
 import {catalogDeviceFamilies,isLevelTranslatorDescription} from './device-identity';
 import { SPOKEN_UNITS, spokenMeasurements, spokenNumber } from './spoken-measurements';
+import { directionalAllocation, publishedDirectionalAllocation } from './channel-allocation';
 /** Shared query requirements and parameter facts. No browser/server dependencies. */
 import { sourceFactsForProduct, sourceForObservedField, sourceReference, type VerifiedSource } from './source-facts';
 import { isMcuProduct } from './resource-context';
@@ -35,6 +36,7 @@ export interface QuerySpec {
 }
 interface ParameterDefinition {
   label: string;
+  observationLabel?:string;
   unit: string;
   aliases: RegExp;
   query: string;
@@ -73,7 +75,7 @@ export const PARAMETERS: Record<ParameterId, ParameterDefinition> = {
   packagePins: { label: '封装引脚数', unit: '引脚', aliases: /^(?:packagepins|封装引脚数)/i, query: '封装(?:引脚数)?|引脚数', defaultOperator: 'lte' },
   isolationWithstand: { label: '隔离耐压（耐压测试）', unit: 'Vrms', aliases: /^(?:withstandisolationvoltage|isolationwithstand|visowithstand|隔离耐压|绝缘耐压|介电强度|耐压测试)/i, query: '隔离耐压|绝缘耐压|耐压测试|withstand(?:\\s+isolation)?(?:\\s+voltage)?|\\bVISO\\b', defaultOperator: 'gte' },
   isolation: { label: '隔离电压', unit: 'Vrms', aliases: /^(?:isolationvoltage|isolationrating|isolation|iso额定值|隔离电压)/i, query: '隔离电压|isolation(?:\\s+voltage)?', defaultOperator: 'gte' },
-  cmtiMin: { label: 'CMTI 最小保证值', unit: 'kV/us', aliases: /^(?:cmti|共模瞬变抗扰度)/i, query: 'CMTI|共模瞬变抗扰度', defaultOperator: 'gte' },
+  cmtiMin: { label: 'CMTI 最小保证值', observationLabel:'CMTI', unit: 'kV/us', aliases: /^(?:cmti|共模瞬变抗扰度)/i, query: 'CMTI|共模瞬变抗扰度', defaultOperator: 'gte' },
   uvloThreshold: { label: 'VCC UVLO 阈值', unit: 'V', aliases: /^(?:vccuvlo|uvlo阈值|欠压锁定阈值)/i, query: 'UVLO|欠压锁定阈值', defaultOperator: 'eq' },
   currentRange: { label: '电流量程', unit: 'A', aliases: /^(?:currentrange|measurementrange|电流范围|电流量程|测量范围)/i, query: '电流量程|量程|测量范围|current\\s+range', defaultOperator: 'covers' },
   magneticSensitivity: { label: '磁灵敏度', unit: 'mV/Gs', aliases: /^(?:灵敏度(?:mv\/gs)?|sensitivity(?:mv\/gs)?)/i, query: '灵敏度|sensitivity', defaultOperator: 'eq' },
@@ -83,6 +85,7 @@ export const PARAMETERS: Record<ParameterId, ParameterDefinition> = {
   accuracy: { label: '误差', unit: '%', aliases: /^(?:accuracy|gainerror|totalerror|精度|总误差|增益误差)/i, query: '精度|误差|accuracy|error', defaultOperator: 'lte' },
 };
 const UNIT_TABLE: Record<string, [string, number]> = {
+  'kV/us': ['kV/us', 1], 'kV/μs': ['kV/us', 1],
   V: ['V', 1], mV: ['V', 1e-3], uV: ['V', 1e-6], μV: ['V', 1e-6], kV: ['V', 1e3],
   A: ['A', 1], mA: ['A', 1e-3], uA: ['A', 1e-6], μA: ['A', 1e-6], nA: ['A', 1e-9], pA: ['A', 1e-12],
   Hz: ['Hz', 1], kHz: ['Hz', 1e3], MHz: ['Hz', 1e6], GHz: ['Hz', 1e9],
@@ -126,17 +129,45 @@ export function measurementForField(field:ParameterId,value:number,unit:string):
  if(['channelCount','portCount'].includes(field)&&['口','端口','个','路'].includes(unit))return value;
  if(field==='sampleRate'&&/^[kMG]?Hz$/.test(unit))return toCanonical(value,unit,'Hz');
  if(['canChannels','uartChannels','pwmOutputs','pwmChannels','canFdChannels'].includes(field)&&['路','通道','个'].includes(unit))return value;
- if(field==='cmtiMin'&&/^kV\s*\/\s*(?:u|μ|µ)s$/i.test(unit))return value;
  return toCanonical(value,unit,PARAMETERS[field].unit);
 }
 const NUMBER = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?';
-const UNIT = '(?:[nuμµ]?V\\/(?:√Hz|rtHz|srHz)|[kMm]?Ω|kVrms|Vrms|[kMG]?sps|[kMG]?bps|[kMG]?Hz|[KM]B|[munpμµ]?A|mV\/Gs|V\/Gs|V\/V|[kmuμµ]?V|[muμµn]?s|%|ppm|路(?!由|径)|通道|摄氏度|°C|℃|度|引脚)';
+const UNIT = '(?:kV\\s*/\\s*[uμµ]s|[nuμµ]?V\\/(?:√Hz|rtHz|srHz)|[kMm]?Ω|kVrms|Vrms|[kMG]?sps|[kMG]?bps|[kMG]?Hz|[KM]B|[munpμµ]?A|mV\/Gs|V\/Gs|V\/V|[kmuμµ]?V|[muμµn]?s|%|ppm|路(?!由|径)|通道|摄氏度|°C|℃|度|引脚)';
+// A generic classifier (个) has a dimension only when the same clause names
+// the counted object. Accept a complete scalar clause, never a range, a
+// sub-component count, or an unattached number from a different requirement.
+export function namedDeviceCounts(text: string) {
+  const pattern = /(?:^|[，,。；;！？!?])\s*((端口|通道)(?:总数|数量|数目|数)\s*[:：]?\s*(?:必须|需要|应当|要求)?\s*(?:是|为|有)?\s*(正好|恰好|等于|至少|不少于|最多|不超过|大于|小于|>=|<=|≥|≤|>|<|=)?\s*([零〇一二两三四五六七八九十百千万]+|\d+)\s*(个)?(?:的)?)(?=\s*(?:$|[，,。；;！？!?]))/g;
+  const rows = [];
+  for (const m of text.matchAll(pattern)) {
+    const value = spokenNumber(m[4]);
+    if (value === null || !Number.isSafeInteger(value) || value < 1) continue;
+    const field = m[2] === '端口' ? 'portCount' as const : 'channelCount' as const;
+    const operators: Record<string, Comparison> = {至少:'gte',不少于:'gte',最多:'lte',不超过:'lte',大于:'gt',小于:'lt','>=':'gte','<=':'lte','≥':'gte','≤':'lte','>':'gt','<':'lt'};
+    const clauseStart = m.index! + m[0].indexOf(m[1]);
+    const start = clauseStart + m[1].lastIndexOf(m[4]);
+    const end = start + m[4].length + (m[5] ? text.slice(start + m[4].length).match(/^\s*个/)![0].length : 0);
+    rows.push({field, operator:operators[m[3]] ?? 'eq', value, clause:m[1], start, end});
+  }
+  // Signal wiring denotes isolated channels only for a whole clause that asks
+  // to pass digital signals. Do not count power, SPI names or connector pins.
+  const signals=/(?:^|[，,。；;！？!?])\s*((?:(?:想|要|需要)?(?:过隔离(?:栅)?\s*)?(?:送|传|传输)|隔离)\s*(正好|恰好|至少|不少于|最多|不超过)?\s*([零〇一二两三四五六七八九十百]+|\d+)\s*(根|路|条)\s*数字信号(?:线)?)(?=\s*(?:$|[，,。；;！？!?]))/g;
+  const operators:Partial<Record<string,Comparison>>={至少:'gte',不少于:'gte',最多:'lte',不超过:'lte'};
+  for(const m of text.matchAll(signals)){
+    const value=spokenNumber(m[3]);
+    if(value===null||!Number.isSafeInteger(value)||value<1)continue;
+    const start=m.index!+m[0].indexOf(m[1])+m[1].indexOf(m[3]);
+    const end=start+m[3].length+text.slice(start+m[3].length).match(/^\s*(?:根|路|条)/)![0].length;
+    rows.push({field:'channelCount' as const,operator:operators[m[2]]||'eq',value,clause:m[1],start,end});
+  }
+  return rows;
+}
 /** Shared source measurements for model-plan coverage and unit checks. */
 export function sourceMeasurements(text: string, interpretedField?: string) {
   if(/[\u202A-\u202E\u2066-\u2069]/.test(text))return [];
   const sourceNumber = NUMBER.replace(/\[-\+\]/g, '[-+−]');
   const numberValue = (raw:string)=>Number(raw.replace(/−/g,'-'));
-  const units = `(?:kV\\s*\\/\\s*[uμµ]s|[pnumμµ]?F|${UNIT})`;
+  const units = `(?:[pnumμµ]?F|${UNIT})`;
   // Decimal commas, fractions and split numeric groups need interpretation;
   // a suffix alone must not be accepted as their complete value.
   const fragment=(at:number)=>/(?:\d[.,]\s*|\d\s*[\/∕⁄×*·]\s*|\d\s+|\d\s*(?:\^|\*\*)\s*|[\d.⁻⁺√])$/u.test(text.slice(0,at));
@@ -229,6 +260,30 @@ export function sourceMeasurements(text: string, interpretedField?: string) {
     if(/^零[上下]/.test(spoken.text))measurements=measurements.filter(m=>!(m.start>=spoken.start&&m.end<=spoken.end));
     if(!measurements.some(m=>m.start===spoken.start&&m.end===spoken.end))measurements.push(spoken);
   }
+  for (const row of namedDeviceCounts(text)) {
+    if ((!interpretedField || interpretedField === row.field) && !measurements.some(m=>m.start===row.start&&m.end===row.end))
+      measurements.push({value:row.value, unit:'通道', text:text.slice(row.start,row.end), start:row.start, end:row.end});
+  }
+  // The comma between paired verbal directions belongs inside the allocation.
+  for (const clause of text.matchAll(/[^；;。？！?\n]+/g)) {
+    const parts=[...clause[0].matchAll(/[^，,]+/g)];
+    const segments=parts.flatMap((part,index)=>[
+      ...(index===0?[]:[{text:clause[0].slice(parts[index-1].index!,part.index!+part[0].length),at:parts[index-1].index!}]),
+      {text:part[0],at:part.index!},
+    ]);
+    for(const segment of segments){
+    const allocation=directionalAllocation(segment.text);
+    if(!allocation)continue;
+    for(const reading of [allocation.forward,allocation.reverse]){
+      const start=clause.index!+segment.at+reading.start, end=clause.index!+segment.at+reading.end;
+      if(interpretedField && interpretedField!=='channelDirections'){
+        measurements=measurements.filter(m=>m.start>start||m.end<end);
+      }else if(!measurements.some(m=>m.start<=start&&m.end>=end)){
+        measurements.push({value:reading.value,unit:'路',text:text.slice(start,end),start,end});
+      }
+    }
+    }
+  }
   return measurements.sort((a, b) => a.start - b.start);
 }
 const RANGE_SEPARATOR = '(?:\\s*(?:~|～|–|至|到|-)\\s*|\\s+to\\s+)';
@@ -304,6 +359,25 @@ export interface ParameterFact extends Measurement {
 }
 export interface FactProduct { part_number?: string; _orderable_configurations?: unknown;
   _adjustable_orderables?: unknown; _params?: string; _params_numeric?: Record<string, unknown>; [key: string]: unknown; }
+
+const directionalHeader=/^(?:正向\s*\/?\s*反向通道|Forward\s*\/\s*Reverse\s+Channels)$/i;
+
+export function readDirectionalChannelFacts(product:FactProduct):ParameterFact[]{
+  const rows:ParameterFact[]=[];
+  for(const fact of sourceFactsForProduct(product)){
+    const source=fact.source;
+    if(fact.field!=='forward_reverse_channels'||fact.scope!=='self'||fact.applicability
+      ||source.scope!=='catalog_model'||source.factId!==fact.id
+      ||!Number.isInteger(source.page)||source.page<=0||!source.document||!source.locator
+      ||source.page!==fact.evidence.physicalPage||source.originalValue!==fact.evidence.originalValue
+      ||!directionalHeader.test(source.originalHeader))continue;
+    const pair=publishedDirectionalAllocation(source.originalValue);
+    if(!pair)continue;
+    rows.push({field:'channelDirections',shape:'scalar',values:pair,unit:'路',statistic:'unspecified',
+      source:{field:source.originalHeader,raw:source.originalValue,kind:'table',verified:source}});
+  }
+  return rows;
+}
 /** Count explicitly additive switch ports; multiplexed interface names count once. */
 export function switchPortCount(description:string):number|null{
   const text=description.replace(/[（(].*$/,'').replace(/\s*(?:工业级|傻瓜|Dumb|lite management|云管交换机).*$/i,'').trim();
@@ -323,7 +397,7 @@ export function translatorChannelCount(description:string):number|null{
 }
 /** Table values take precedence; detail prose and feature thresholds are not model-specific facts. */
 export function readParameterFacts(product: FactProduct): ParameterFact[] {
-  const facts: ParameterFact[] = [];
+  const facts: ParameterFact[] = readDirectionalChannelFacts(product);
   const tableFields = new Set<ParameterId>();
   const append = (field: ParameterId, header: string, parsed: Measurement, raw: string, kind: 'table' | 'numeric') => {
     const statistic = /typ(?:ical)?|典型/i.test(header) ? 'typical' : /max|最大/i.test(header) ? 'max' : /min|最小/i.test(header) ? 'min' : 'unspecified';
@@ -335,6 +409,21 @@ export function readParameterFacts(product: FactProduct): ParameterFact[] {
     const colon = entry.search(/[:：]/);
     if (colon < 0) continue;
     const header = entry.slice(0, colon).trim(), raw = entry.slice(colon + 1).trim();
+    // Read the abbreviated Vs bounds only from verified supply columns.
+    // Unitless headers are usable only with the exact typed supply fact.
+    const vsBound=header.match(/^Vs\s*(?:\(\s*(Min|Max)\s*\)\s*\(\s*V\s*\)|(Min|Max))$/i);
+    if(vsBound){
+      const source=sourceForObservedField(product,header,raw);
+      const bound=(vsBound[1]||vsBound[2]).toLowerCase();
+      const typed=vsBound[2]&&sourceFactsForProduct(product).some(f=>f.scope==='self'&&!f.applicability
+        &&f.field==='supply_voltage_'+bound&&f.source.factId===source?.factId&&normalizeKey(f.source.originalHeader)===normalizeKey(header));
+      const labelled=vsBound[1]&&source&&normalizeKey(source.originalHeader)===normalizeKey(header);
+      if(source?.scope==='catalog_model'&&(source.rating==='unspecified'||source.rating==='operating')
+        &&(labelled||typed)&&/^\d+(?:\.\d+)?$/.test(raw)){
+        append('vin',header,{shape:'scalar',values:[Number(raw)]},raw,'table');tableFields.add('vin');
+      }
+      continue;
+    }
     if(/交换机|switch/i.test(String(product._section||''))&&header==='简介'&&sourceForObservedField(product,header,raw)){
       const count=switchPortCount(raw);
       if(count!==null){append('portCount',header,{shape:'scalar',values:[count]},raw,'table');tableFields.add('portCount');}
@@ -610,13 +699,21 @@ export function evaluateRequirement(product: FactProduct, requirement: Requireme
   }
   if (field === 'vcca' || field === 'vccb') return { status: 'unknown', reason: '双电源轨必须按已审阅的联合工作条件检查', evidence: [] };
   if (field === 'channelDirections') {
-    const cell = (product._params || '').match(/(?:^|\|)\s*正向\s*\/\s*反向通道\s*[:：]\s*([^|]+)/i)?.[1];
-    const pairs = [...(cell || '').matchAll(/(\d+)\s*\/\s*(\d+)/g)].map(match => [Number(match[1]), Number(match[2])]);
-    if (!pairs.length) return { status: 'unknown', reason: '缺少可核验的正反向通道配置', evidence: [] };
-    const evidence: ParameterFact[] = [{ field, shape: pairs.length > 1 ? 'set' : 'scalar', values: pairs.flat(), unit: '路', statistic: 'unspecified', source: { field: '正向/反向通道', raw: cell!.trim(), kind: 'table' } }];
-    const decisions = pairs.map(pair => pair[0] === requirement.values![0] && pair[1] === requirement.values![1]);
-    return { status: decisions.every(Boolean) ? 'matched' : decisions.every(value => !value) ? 'unmatched' : 'unknown',
-      reason: decisions.includes(true) && decisions.includes(false) ? '同一系列有不同方向配置，需核对具体订购型号' : '按正向/反向成对字段判断', evidence };
+    if(requirement.operator!=='eq'||requirement.values.length!==2)
+      return {status:'unknown',reason:'正反向配置需要按成对通道数量核验',evidence:[]};
+    const facts=readDirectionalChannelFacts(product);
+    // Keep the old scorer's advisory row matches when no fact bundle is
+    // supplied. Such rows never provide verified evidence to the ledger.
+    const cell=typeof product.__vendor==='string'?null
+      :(product._params||'').match(/(?:^|\|)\s*(正向\s*\/\s*反向通道|Forward\s*\/\s*Reverse\s+Channels)\s*[:：]\s*([^|]+)/i);
+    const unverified=cell&&publishedDirectionalAllocation(cell[2]);
+    const evidence=facts.length?facts:unverified?[{field,shape:'scalar' as const,values:unverified,unit:'路',
+      statistic:'unspecified' as const,source:{field:cell[1],raw:cell[2].trim(),kind:'table' as const}}]:[];
+    if(!evidence.length)return {status:'unknown',reason:'缺少可核验的唯一正反向通道配置',evidence};
+    if(new Set(evidence.map(f=>f.values.join('/'))).size!==1)
+      return {status:'unknown',reason:'正反向通道原表字段冲突，需核对具体订购型号',evidence};
+    const matched=evidence[0].values.every((value,index)=>value===requirement.values![index]);
+    return {status:matched?'matched':'unmatched',reason:'按原表正向/反向成对字段判断',evidence};
   }
   let allFacts = readParameterFacts(product).filter(f => f.field === field
     && (!isMcuProduct(product) || !['canChannels', 'uartChannels', 'pwmOutputs', 'sleepCurrent'].includes(field) || Boolean(f.source.verified))
@@ -693,7 +790,7 @@ export function evaluateRequirement(product: FactProduct, requirement: Requireme
   // A typical value or lower bound cannot prove an upper limit. Typical supplies
   // also cannot establish a complete operating input range.
   const facts = requirement.operator === 'lte' || requirement.operator === 'lt'
-    ? all.filter(f => f.statistic !== 'typical' && f.statistic !== 'min')
+    ? all.filter(f => field === 'propagationDelay' ? f.statistic === 'max' : f.statistic !== 'typical' && f.statistic !== 'min')
     : field === 'vin' ? all.filter(f => f.statistic !== 'typical') : all;
   if (!facts.length) return { status: 'unknown', reason: all.length ? '只有典型值或不适用的界限，缺少所需范围或上限' : `缺少可核验的${PARAMETERS[field].label}`, evidence: all };
   if (field==='iq'&&['lte','lt'].includes(requirement.operator || '')&&!facts.some(f=>f.statistic==='max'||f.shape==='range')) {
@@ -702,9 +799,6 @@ export function evaluateRequirement(product: FactProduct, requirement: Requireme
   if (field === 'vin' && requirement.operator === 'covers' && facts.every(f => f.shape === 'scalar' && f.statistic === 'unspecified' && f.source.field === '供电电压')
     && (requirement.values.length !== 1 || facts.some(f => f.values[0] !== requirement.values![0]))) {
     return {status:'unknown',reason:'原表只有未标最小/最大口径的单个供电电压值，不能证明完整工作输入范围，也不能据此断言其他电压不支持',evidence:facts};
-  }
-  if (field === 'propagationDelay' && !facts.some(f => f.statistic === 'max')) {
-    return { status: 'unknown', reason: '传播延迟缺少最大值保证及测试条件', evidence: facts };
   }
   if (field === 'temperatureMax' && facts.some(f => f.shape === 'set')) {
     return { status: compareOrderingOptions(facts.flatMap(f => f.values), requirement),
@@ -804,8 +898,8 @@ export function requirementTag(field: ParameterId, op: Comparison, values: numbe
     if (field === 'vin' && op === 'covers') return `Vin_${v}V`;
     if ((field === 'vcca' || field === 'vccb') && op === 'covers') return `${field.toUpperCase()}_${v}V`;
     if (field === 'vout' && op === 'eq') return `Vout_${v}V`;
-    if (field === 'iout' && ['gt', 'gte'].includes(op)) return `Iout_${v}A`;
-    if (field === 'dataRate' && ['gt', 'gte'].includes(op)) return `${v / 1e6}Mbps`;
+    if (field === 'iout' && op === 'gte') return `Iout_${v}A`;
+    if (field === 'dataRate' && op === 'gte') return `${v / 1e6}Mbps`;
     if (field === 'isolation' && op === 'gte') return `${v / 1000}kVrms隔离`;
     if (field === 'isolationWithstand' && op === 'gte') return `${v / 1000}kVrms隔离耐压`;
   }
@@ -934,8 +1028,10 @@ export function parseParameterRequirements(query: string): { requirements: Requi
   for (const match of query.matchAll(new RegExp(`通道(?:数|数量)?\\s*(${OP})\\s*(\\d+)\\s*(?:个|路|通道)?`, 'gi'))) {
     candidates.push({ field: 'channelCount', match, op: match[1], value: `${match[2]}通道` });
   }
-  for (const match of query.matchAll(/(\d+)\s*正\s*(\d+)\s*反|(?:正向\s*)(\d+)\s*(?:路)?\s*(?:反向\s*)(\d+)\s*路?/gi)) {
-    candidates.push({ field: 'channelDirections', match, op: '=', value: `${match[1] || match[3]}/${match[2] || match[4]}路` });
+  for (const match of query.matchAll(/[^，,；;。？！?\n]+/g)) {
+    const allocation=directionalAllocation(match[0]);
+    if(allocation)candidates.push({field:'channelDirections',match,op:'=',
+      value:`${allocation.forward.value}/${allocation.reverse.value}路`});
   }
   for (const match of query.matchAll(/(?:降压到|降至|稳压到)\s*(\d+(?:\.\d+)?)\s*V/gi)) {
     candidates.push({ field: 'vout', match, op: '=', value: `${match[1]}V` });

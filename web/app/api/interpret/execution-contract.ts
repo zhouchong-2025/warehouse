@@ -2,6 +2,7 @@ import {identityRequirementMapped,type EngineeringUnderstanding } from './engine
 import type { WholeQueryPlan } from './whole-query-plan';
 import { CATEGORY_TAG_NAMES, categorySourceMatches } from './query_parser';
 import { sourceMeasurements, PARAMETERS, parseParameterRequirements, type Requirement } from './selection-spec';
+import {requirementScope,restrictUnscopedBinding} from './requirement-scope';
 
 export type RequirementExecution = {requirementId:string;source:string;object:string;branch:number;required:boolean;
   status:'executed'|'pending_evidence'|'execution_failed';fields:string[];reason:string; numericPrescreen?:string};
@@ -20,6 +21,8 @@ export function pendingNumericScreens(u:EngineeringUnderstanding,plan:WholeQuery
     if(!r || r.necessity!=='required' || r.knowledgeBasis==='uncertain' || r.source!==gap.source ||
       r.comparisonMetric || r.verification==='clarification' || r.evidenceQuery ||
       !query.includes(r.source) || u.questions.some(q=>q.scope==='blocking'&&q.requirementIds?.includes(r.id)))continue;
+    // A provisional scalar cannot exclude a candidate on a member-specific condition.
+    if(restrictUnscopedBinding(requirementScope(r)))continue;
     const start=query.indexOf(r.source);
     // A quoted number in a negation, alternative, or compound condition is
     // insufficient authority for a branch-wide hard bound.

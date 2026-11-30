@@ -1,10 +1,11 @@
+import {parameterRoleConflict} from './parameter-role-safety';
 import {measurementForField} from './selection-spec';
 import {identityRequirementMapped} from './engineering-understanding';
 import { bindPlanToEngineering, searchFieldRoleIssue, type EngineeringUnderstanding } from './engineering-understanding';
 import { requirementOptional } from './execution-contract';
 import { PARAMETERS, sourceMeasurements, toCanonical } from './selection-spec';
 import { CATEGORY_TAG_NAMES, categorySourceMatches, getAllKnownTags } from './query_parser';
-import { checkedWholeQueryPlan, wholeQueryPlanIssues, conservativeWholeQueryPlan, type WholeQueryPlan, type PlanBranch, type PlanSemanticAuthority } from './whole-query-plan';
+import { compileBoundScalar, parameterRelationIssue, checkedWholeQueryPlan, wholeQueryPlanIssues, conservativeWholeQueryPlan, type WholeQueryPlan, type PlanBranch, type PlanSemanticAuthority } from './whole-query-plan';
 
 /** The second model translates a contract; it does not author another interpretation. */
 export const ENGINEERING_ADAPTER_PROMPT = `你是工程需求契约的目录适配器。engineeringUnderstanding是唯一工程含义来源，query只用于核验原句、数字和单位。不得重新理解任务、生成器件方案或重新输出整份需求。程序会直接使用契约的architectures检索主器件，并保留所有未映射要求。
@@ -38,6 +39,19 @@ export function adaptEngineeringPlan(raw: unknown, u: EngineeringUnderstanding, 
   const conversionIssues:string[]=[];
   if(Array.isArray(input.mappings)){
     const generated=u.architectures.map(a=>({must:a.categoryTags.map(tag=>({tag,source:a.source})),nice:[],parameters:[]} as PlanBranch));
+    const compiledScalars=new Set<string>();
+    if(u.intentMode==='independent_fae' && u.architectures.length===1 && u.architectures[0].kind==='single_device'){
+      for(const r of u.requirements){
+        if(r.verification!=='parameter' || r.comparisonMetric || r.knowledgeBasis==='uncertain' ||
+          r.searchFields.length!==1 || r.bindingDeferral || r.bindingFailures?.length || r.rejectedSearchFields?.length || r.evidenceQuery)continue;
+        const field=r.searchFields[0];
+        if(!Object.hasOwn(PARAMETERS,field)||searchFieldRoleIssue(r.role,field))continue;
+        const scalar=compileBoundScalar(query,r.source,field as keyof typeof PARAMETERS,u.architectures[0].categoryTags);
+        if(!scalar)continue;
+        generated[0].parameters!.push({...scalar,requirementId:r.id,strength:requirementOptional(r)?'nice':'must'});
+        compiledScalars.add(r.id);
+      }
+    }
     for(const [kind,items]of [['parameter',input.mappings],['feature',input.features]]as const){
       if(!Array.isArray(items))continue;
       for(const item of items){
@@ -51,6 +65,7 @@ export function adaptEngineeringPlan(raw: unknown, u: EngineeringUnderstanding, 
         if (r.comparisonMetric) continue;
         const {architectureIndex:_index,...mapping}=m;
         if(kind==='parameter'){
+          if(compiledScalars.has(r.id) && r.searchFields.includes(String(m.field)))continue;
           if(!r.searchFields.includes(String(m.field))){conversionIssues.push(`需求${r.id}未允许字段${String(m.field)}；不得重新启用已拒绝或未声明的对象映射，原要求保留资料核验`);continue;}
           generated[index].parameters!.push(mapping as unknown as NonNullable<PlanBranch['parameters']>[number]);
         }
@@ -128,6 +143,15 @@ export function adaptEngineeringPlan(raw: unknown, u: EngineeringUnderstanding, 
         if(!owners.length){issues.push(`参数${item?.field||'未知字段'}没有原需求允许的对象绑定；原指标保留资料核验，不能以字段相似重新启用`);continue;}
         if(u.intentMode==='independent_fae' && owners.length===1 && owners[0].necessity)
           item={...item,strength:requirementOptional(owners[0])?'nice':'must'};
+        // A shortened mapper quote may omit the customer's limit or operating
+        // mode. Check it against its owner before accepting the short quote.
+        if(owners.length===1 && owners[0].source!==item.source){
+          const fullSource=owners[0].source;
+          const values=sourceMeasurements(fullSource,item.field).filter(m=>measurementForField(item.field,m.value,m.unit)!==null);
+          const relationIssue=values.length===1 && parameterRelationIssue({...item,source:fullSource});
+          const roleIssue=parameterRoleConflict(item.field,fullSource,query,branch.must.map(t=>t.tag));
+          if(relationIssue||roleIssue){issues.push(`需求${owners[0].id}的数值映射与完整原意冲突：${relationIssue||roleIssue}`);continue;}
+        }
         const bs=copy();bs[index].parameters!.push(item);
         if(probe(bs)){branch.parameters!.push(item);continue;}
         // A short numeric quote may have dropped the unit/object qualifier

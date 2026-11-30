@@ -13,6 +13,8 @@ import { datasheetPendingEvidence } from './datasheet-pending-evidence';
 import { CATEGORY_TAG_NAMES, categorySourceMatches } from './query_parser';
 import {catalogProvesPrimaryClass} from './device-identity';
 import type {EngineeringUnderstanding} from './engineering-understanding';
+import {requirementScope,requiresMemberProof} from './requirement-scope';
+import {wakeCapabilityCheck} from './scoped-requirement-checks';
 
 export type PendingEvidenceCheck = {
   summaryOfRequirementIds?:string[];
@@ -20,6 +22,7 @@ export type PendingEvidenceCheck = {
   requirementId?: string;
   requirementLabel?: string;
   proofKey?:string;
+  scopedProof?:boolean;
   authority?: 'program'|'semantic_review'|'research'|'ledger'|'manufacturer_literal'|'structured_proof';
   status: 'supported' | 'contradicted' | 'unknown';
   blocksMatch: boolean;
@@ -69,15 +72,11 @@ export function evaluatePendingEvidence(product: FactProduct, plan: WholeQueryPl
       return { ...base, blocksMatch: false, status: 'unknown' as const,
         reason: '此条件明确属于另一备选品类', evidence: [] };
     }
-    if(/选择性唤醒|特定帧唤醒|partial[ -]?network|selective\s*wake/i.test(source)){
-      const evidence=sourcesForMatchedTag(product,'特定帧唤醒');
-      if(evidence.length){
-        const compound=sourceMeasurements(source).length>0;
-        return {...base,status:compound?'unknown' as const:'supported' as const,evidence,recommendationRank:1,
-          reason:compound?'型号行支持选择性/特定帧唤醒，但同句的电流、模式或其他条件仍须分别核验':'型号行已有Partial Networking/Selective Wake证据，支持选择性/特定帧唤醒；不据此保证休眠电流及整机指标',
-          ...(compound?{statusText:'选择性唤醒有证据，组合条件待核'}:{})};
-      }
-    }
+    const scope=requirementScope(owners.length===1?owners[0]:{source});
+    const wake=wakeCapabilityCheck(product,source,scope.polarity==='negative',requiresMemberProof(scope));
+    if(wake&&!/(?:无需|不要求|不需要)/.test(source))return {...base,...wake,scopedProof:wake.status!=='unknown',
+      recommendationRank:wake.status==='supported'?1:undefined,
+      ...(wake.status==='unknown'?{statusText:'选择性唤醒有证据，组合条件待核'}:{})};
     if(ordinaryAutomotiveSource(source)&&!plan.aecDocumentRequirement){
       const evidence=sourcesForMatchedTag(product,'车规AEC-Q100');
       return {...base,status:evidence.length?'supported' as const:'unknown' as const,evidence,reason:evidence.length?'具体型号已有车规等级来源，按项目普通等级口径核验；不据此宣称Grade或证书通过':'缺少该型号普通车规等级的可核验来源'};

@@ -1,9 +1,11 @@
-import {comparisonReadings,knownComparisonMetric,type ComparisonMetric,type ComparisonReading} from './comparison-goal';
+import {formatPublishedParameter} from '../../../lib/parameter-match-summary';
+import {catalogComparisonReadings,comparisonReadings,knownComparisonMetric,type ComparisonMetric,type ComparisonReading} from './comparison-goal';
+import {ordinaryAutomotiveSource,ordinaryIndustrialSource} from './qualification-policy';
 import {atomicJointSourceCovered} from './query_parser';
 import {manufacturerGroup,manufacturerIdForName} from './candidate-coverage';
 import {catalogProvesPrimaryClass} from './device-identity';
 import {unboundRequirementMeasurements,separateProtocolEvidence} from './requirement-quantities';
-import {sourceMeasurements} from './selection-spec';
+import {readParameterFacts,sourceMeasurements} from './selection-spec';
 import {allowedManufacturerUrl} from '../online-evidence/policy';
 import type {EngineeringUnderstanding} from './engineering-understanding';
 import type {EngineeringCandidateReview} from './engineering-review';
@@ -11,10 +13,17 @@ import type {PendingEvidenceCheck} from './pending-evidence';
 import type {Requirement,RequirementResult,FactProduct} from './selection-spec';
 import {sourceFactsForProduct,sourcesForMatchedTag,sourcesForPrimaryIdentity,type VerifiedSource} from './source-facts';
 import {requirementOptional,type RequirementExecution} from './execution-contract';
+import {requirementScope,type RequirementScope} from './requirement-scope';
+import {needsScopedProof,scopeEvidenceGap} from './scoped-requirement-checks';
 
 export type LedgerStatus='supported'|'contradicted'|'unknown'|'conflict'|'clarification';
+export type ReferenceSpecification = {
+  label:string; statistic:'min'|'max'|'typical'|'unspecified'; condition:string; source:VerifiedSource;
+};
 export type LedgerEntry={requirementId:string;source:string;object:string;meaning:string;condition:string;required:boolean;
- comparisonMetric?:ComparisonMetric;readings?:ComparisonReading[];status:LedgerStatus;gap?:'partial_evidence'|'execution_failed'|'binding_gap'|'ambiguous_binding'|'review_support'|'unreviewed'|'unread_sources'|'missing_evidence'|'conflict';
+ scope?:RequirementScope;
+ referenceSpecifications?:ReferenceSpecification[]; evidenceAdmissionMissing?:boolean;
+ comparisonMetric?:ComparisonMetric;readings?:ComparisonReading[];status:LedgerStatus;gap?:'partial_evidence'|'execution_failed'|'binding_gap'|'ambiguous_binding'|'review_support'|'unreviewed'|'unread_sources'|'missing_evidence'|'conflict'|'scope_unverified';
  reason:string;evidence:VerifiedSource[];observations:PendingEvidenceCheck[];
  review?:EngineeringCandidateReview['requirements'][number]};
 export type RequirementLedger={version:1;releaseId:string;candidate:{vendor:string;pn:string};entries:LedgerEntry[];
@@ -34,21 +43,53 @@ export function buildRequirementLedger(input:Input):RequirementLedger{
  const dedupe=(sources:VerifiedSource[])=>[...new Map(sources.filter(valid).map(s=>[key(s),s])).values()];
  const owners=(c:PendingEvidenceCheck)=>c.requirementId?u.requirements.filter(r=>r.id===c.requirementId&&r.source===c.source):u.intentMode==='independent_fae'?[]:u.requirements.filter(r=>r.source===c.source);
  const unboundChecks=checks.filter(c=>owners(c).length!==1);
+ const tableParameters=u.answerRequests?.length || u.requirements.some(r=>r.searchFields.length)
+   ? readParameterFacts(product) : [];
  const entries=u.requirements.map(r=>{
   const observations=checks.filter(c=>owners(c).length===1&&owners(c)[0].id===r.id);
   const review=input.review?.vendor===String(product.__vendor)&&input.review.pn===String(product.part_number)?input.review.requirements.find(c=>c.id===r.id):undefined;
   const required=!requirementOptional(r);
-  const common={requirementId:r.id,source:r.source,object:r.object,meaning:r.meaning,condition:r.condition,required,observations,review};
+  const requests=(u.answerRequests||[]).filter(request=>request.requirementId===r.id);
+  const referenceFields=new Set([...r.searchFields,...(r.comparisonField?[r.comparisonField]:[])]);
+  const readingTable = new Map<string, ReferenceSpecification>();
+  for(const parameter of tableParameters){
+    const source=parameter.source.verified;
+    if(!source || !referenceFields.has(parameter.field) || (r.rejectedSearchFields||[]).some(f=>f.field===parameter.field))continue;
+    const ownedFact=facts.find(f=>key(f.source)===key(source) && f.scope==='self' && !f.applicability &&
+      ((f.publishedHeader===parameter.source.field && f.publishedValue===parameter.source.raw) ||
+        (f.evidence.originalHeader===parameter.source.field && f.evidence.originalValue===parameter.source.raw)));
+    if(!ownedFact)continue;
+    const statistic=parameter.statistic;
+    readingTable.set(key(source),{label:formatPublishedParameter(parameter),statistic,source,
+      condition:ownedFact.evidence.condition || ownedFact.conditions || ''});
+  }
+  // Explicit admission checks are evaluated against evidence for this specific metric.
+  // They may demote a model, but never promote a numeric comparison.
+  const referenceSpecifications=[...readingTable.values()];
+  const evidenceAdmissionMissing=requests.some(request=>request.mode==='require' &&
+    !referenceSpecifications.some(reading=>reading.statistic===request.statistic));
+  const scope=requirementScope(r);
+  const common={...(referenceSpecifications.length?{referenceSpecifications}:{}),...(evidenceAdmissionMissing?{evidenceAdmissionMissing}:{}),requirementId:r.id,source:r.source,object:r.object,meaning:r.meaning,condition:r.condition,scope,required,observations,review};
   if(r.manufacturerConstraint && manufacturerIdForName(r.source.trim().replace(/^(?:只看|只要|仅限|不要|排除)/,'').replace(/的$/,''))===manufacturerIdForName(r.manufacturerConstraint.name)){const wanted=manufacturerIdForName(r.manufacturerConstraint.name);const matches=wanted===manufacturerGroup(product.__vendor);return {...common,status:wanted===null?'unknown' as const:(r.manufacturerConstraint.mode==='include'?matches:!matches)?'supported' as const:'contradicted' as const,reason:wanted===null?'厂商名称尚未绑定已注册身份':`同版目录厂商身份：${manufacturerGroup(product.__vendor)}；原始厂商条件：${r.manufacturerConstraint.mode} ${r.manufacturerConstraint.name}`,evidence:[]};}
   const execution=input.execution?.find(e=>e.requirementId===r.id);
   if(knownComparisonMetric(r.comparisonMetric)&&!r.identityCategory&&!r.searchFields.length&&!r.searchFeatures?.length&&r.verification==='document'&&execution?.status!=='execution_failed'){
-    const readings=comparisonReadings(r.comparisonMetric,facts.filter(f=>f.scope==='self'&&!f.applicability).map(f=>f.source));
+    const readings=r.comparisonMetric==='other' ? catalogComparisonReadings(product,r,facts) : comparisonReadings(r.comparisonMetric,facts.filter(f=>f.scope==='self'&&!f.applicability).map(f=>f.source));
     return {...common,comparisonMetric:r.comparisonMetric,readings,status:'unknown' as const,
       evidence:readings.map(reading=>reading.source),reason:readings.length?'已查到该型号规格，客户尚未指定通过门槛':'待补该型号相应指标及测试工况'};
   }
   const literal=(c:PendingEvidenceCheck)=>c.authority==='manufacturer_literal'&&(u.intentMode!=='independent_fae'||c.qualificationProof?.requirementId===r.id)&&c.qualificationProof?.vendor===String(product.__vendor)&&c.qualificationProof.pn===String(product.part_number)&&c.qualificationProof.releaseId===input.releaseId&&c.qualificationProof.kind==='manufacturer_literal_qualification'&&!!c.onlineCitations?.length&&c.onlineCitations.every(ref=>allowedManufacturerUrl(ref.url,String(product.__vendor))&&/^[a-f0-9]{64}$/.test(ref.sha256)&&ref.page>0&&ref.quote.length>=12);
   const positives=observations.filter(c=>c.status==='supported'&&c.authority!=='semantic_review'&&c.authority!=='research'&&(literal(c)||c.evidence.length>0&&c.evidence.every(valid)));
   const negatives=observations.filter(c=>c.status==='contradicted'&&c.authority!=='semantic_review'&&c.authority!=='research'&&(literal(c)||c.evidence.length>0&&c.evidence.every(valid)));
+  if(needsScopedProof(r)&&r.verification!=='clarification'){
+    const proven=positives.filter(c=>c.scopedProof),disproven=negatives.filter(c=>c.scopedProof);
+    const risks=observations.filter(c=>c.attention==='possible_mismatch');
+    const evidence=dedupe([...proven,...disproven].flatMap(c=>c.evidence));
+    if(proven.length&&!disproven.length&&!risks.length&&review?.status!=='contradicted')return {...common,status:'supported' as const,evidence,reason:proven[0].reason};
+    if(disproven.length&&!proven.length)return {...common,status:'contradicted' as const,evidence,reason:disproven[0].reason};
+    if(proven.length||disproven.length||risks.length)return {...common,status:'conflict' as const,gap:'conflict' as const,evidence,reason:'须核对各证据对应的条件范围及具体型号'};
+    return {...common,status:'unknown' as const,gap:'scope_unverified' as const,evidence:dedupe(observations.flatMap(c=>c.evidence)),
+      reason:observations.find(c=>c.scopedProof&&c.status==='unknown')?.reason||scopeEvidenceGap(r)};
+  }
   // A parameter proof covers every declared field and enum, never the first hit.
   const fields=[...new Set(r.searchFields)];
   const parameterRows=fields.map(field=>{
@@ -60,11 +101,10 @@ export function buildRequirementLedger(input:Input):RequirementLedger{
   // An audited architecture can own the category separately from a feature.
   // Accept only a literal feature + category phrase, with no leftover qualifier.
   const feature = r.searchFeatures?.length === 1 ? r.searchFeatures[0] : undefined;
-  const compact = (text:string) => text.replace(/\s+/g,'').toLowerCase();
   const implied = !r.identityCategory && feature && !fields.length && r.verification === 'parameter'
     ? input.queryRequirements.find(q => q.kind === 'tag' && q.strength === 'must'
       && u.architectures?.some(a => a.kind === 'single_device' && a.categoryTags.includes(q.tag))
-      && [feature+q.tag,feature+'的'+q.tag].some(phrase => compact(phrase) === compact(r.source)))?.tag
+      && atomicJointSourceCovered(q.tag,[feature],r.source))?.tag
     : undefined;
   const identity = r.identityCategory || implied;
   const identityRequired=!!identity;
@@ -80,7 +120,7 @@ export function buildRequirementLedger(input:Input):RequirementLedger{
   const enumEvidence=enumTags.flatMap(tag=>sourcesForMatchedTag(product,tag));
   // This shortcut proves a literal atomic enum only. A broad alias cannot
   // certify extra grades, modes or qualifiers contained in the same source.
-  const literalEnum=enumTags.length===1&&(r.source.trim().toLowerCase()===enumTags[0].trim().toLowerCase()||enumTags[0]==='工业级'&&/^(?:工规|工业级|industrial)(?:的)?$/i.test(r.source.trim()));
+  const literalEnum=enumTags.length===1&&(r.source.trim().toLowerCase()===enumTags[0].trim().toLowerCase()||enumTags[0]==='车规AEC-Q100'&&ordinaryAutomotiveSource(r.source)||enumTags[0]==='工业级'&&ordinaryIndustrialSource(r.source));
   const enumProof=literalEnum&&['parameter','document'].includes(r.verification)&&!fields.length&&!!enumTags.length&&!r.unmappedFields?.length&&!r.rejectedSearchFields?.length&&!sourceMeasurements(r.source).length&&enumTags.every(tag=>sourcesForMatchedTag(product,tag).some(valid));
   const jointEnumProof=compoundIdentity&&atomicJointSourceCovered(identity!,enumTags,r.source)&&!fields.length&&enumTags.length>0&&r.verification==='parameter'&&!sourceMeasurements(r.source).length
     &&!r.unmappedFields?.length&&!r.rejectedSearchFields?.length&&!r.bindingFailures?.length&&enumTags.every(tag=>sourcesForMatchedTag(product,tag).some(valid));
@@ -118,7 +158,7 @@ export function ledgerChecks(ledger:RequirementLedger):PendingEvidenceCheck[]{
  return [...ledger.entries.map(e=>({requirementId:e.requirementId,requirementLabel:`${e.required?'':'偏好 · '}${e.object}：${e.meaning}`,authority:'ledger' as const,source:e.source,
   status:e.status==='supported'?'supported' as const:e.status==='contradicted'?'contradicted' as const:'unknown' as const,
   blocksMatch:e.required,reason:`${e.object}：${e.reason}`,evidence:e.evidence,
-  ...(e.status==='conflict'?{attention:'possible_mismatch' as const,statusText:'证据冲突，需核对工况'}:e.status==='clarification'?{attention:'clarification' as const,statusText:'需求口径待确认'}:e.status==='unknown'?{attention:'missing_evidence' as const,statusText:e.gap==='review_support'?'已找到支持线索，待核验':e.gap==='partial_evidence'?'已有部分证据，完整条件待核':e.gap==='execution_failed'?'条件尚未成功执行':e.gap==='binding_gap'?'字段不适用，原要求待核验':e.gap==='ambiguous_binding'?'证据对象尚未绑定':e.gap==='unreviewed'?'尚未完成资料审阅':e.gap==='unread_sources'?'现有证据未覆盖，仍有资料待补查':'已读取资料未提供适用证据'}:{}),
+  ...(e.status==='conflict'?{attention:'possible_mismatch' as const,statusText:'证据冲突，需核对工况'}:e.status==='clarification'?{attention:'clarification' as const,statusText:'需求口径待确认'}:e.status==='unknown'?{attention:'missing_evidence' as const,statusText:e.gap==='review_support'?'已找到支持线索，待核验':e.gap==='partial_evidence'?'已有部分证据，完整条件待核':e.gap==='execution_failed'?'条件尚未成功执行':e.gap==='scope_unverified'?'适用范围待核':e.gap==='binding_gap'?'字段不适用，原要求待核验':e.gap==='ambiguous_binding'?'证据对象尚未绑定':e.gap==='unreviewed'?'尚未完成资料审阅':e.gap==='unread_sources'?'现有证据未覆盖，仍有资料待补查':'已读取资料未提供适用证据'}:{}),
   researchReferences:e.observations.flatMap(c=>c.researchReferences||[]),onlineCitations:e.observations.flatMap(c=>c.onlineCitations||[])})),
   ...ledger.unboundChecks.filter(c=>!(c.status==='unknown'&&c.attention!=='possible_mismatch'&&c.summaryOfRequirementIds?.length&&c.summaryOfRequirementIds.every(id=>ledger.entries.some(e=>e.requirementId===id)))).map(c=>({...c,...(c.status==='supported'?{status:'unknown' as const,statusText:'证据对象尚未绑定',reason:'该检查未唯一绑定条件，保留原证据待核；不据此认定满足。'+c.reason}:{})}))];
 }

@@ -7,6 +7,7 @@ const symbols = {gt:'>',gte:'≥',lt:'<',lte:'≤',eq:'='};
 const number = new Intl.NumberFormat('en-US',{useGrouping:false,maximumSignificantDigits:12});
 
 function displayUnit(unit: string, reference: number, field: string) {
+  if (field === 'portCount') return {unit:'口',scale:1};
   if (field === 'gbw' || field === 'bandwidth') return {unit:'MHz',scale:1e6};
   const choices: Record<string, [string,number][]> = {
     Hz:[['GHz',1e9],['MHz',1e6],['kHz',1e3],['Hz',1]],
@@ -29,6 +30,12 @@ function formatValues(values: number[], format: (value: number) => string, field
     return pairs.join('、');
   }
   return values.map(format).join(shape === 'range' ? ' ～ ' : '、');
+}
+
+export function formatPublishedParameter(fact:ParameterFact) {
+  const {unit,scale} = displayUnit(fact.unit,Math.max(...fact.values.map(Math.abs)),fact.field);
+  const value = formatValues(fact.values,n=>`${number.format(n/scale)} ${unit}`,fact.field,fact.shape);
+  return (PARAMETERS[fact.field].observationLabel||PARAMETERS[fact.field].label)+' '+value;
 }
 
 function comparisonNote(requirement: Requirement, fact: ParameterFact, checked: RequirementResult, format: (value:number)=>string) {
@@ -95,7 +102,8 @@ export function parameterMatchSummary(spec: QuerySpec | undefined, checks: Recor
       const value = formatValues(fact.values,format,field,fact.shape) + (statistic ? `（${statistic}）` : '');
       const note = comparisonNote(requirement,fact,check,format);
       const id = JSON.stringify([requirement.engineeringRequirementId,field,operator,values,requirement.testMethod,fact.values,fact.shape,fact.statistic,Boolean(fact.source.verified)]);
-      rows.set(id,{id,label,value,requirementId:requirement.engineeringRequirementId,comparison:[limit,note].filter(Boolean).join(' · '),unmatched:check.status === 'unmatched'});
+      const observationLabel=PARAMETERS[field].observationLabel || label;
+      rows.set(id,{id,label:observationLabel,value,requirementId:requirement.engineeringRequirementId,comparison:[limit,note].filter(Boolean).join(' · '),unmatched:check.status === 'unmatched'});
     }
   }
   return [...rows.values()];

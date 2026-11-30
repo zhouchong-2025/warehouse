@@ -1,9 +1,10 @@
 import {measurementForField} from './selection-spec';
 import { deriveInputTolerance, matchesInputTolerance, deriveSymmetricCurrentRange, matchesSymmetricCurrentRange } from './input-tolerance';
 import { parameterRoleConflict } from './parameter-role-safety';
+import { directionalAllocation } from './channel-allocation';
 import { applicationEnvelopeReason } from './application-envelope';
 /** A whole-question plan. Wiki text may explain terminology, never supply user requirements. */
-import { PARAMETERS, requirementTag, sourceMeasurements, toCanonical, type QuerySpec, type Requirement,
+import { PARAMETERS, requirementTag, namedDeviceCounts, sourceMeasurements, toCanonical, type QuerySpec, type Requirement,
   type ParameterId, type Comparison } from './selection-spec';
 import type { MustConstraint } from './constraint-match';
 import { CATEGORY_TAG_NAMES, categorySourceMatches, getAllKnownTags } from './query_parser';
@@ -288,19 +289,54 @@ function numericPlanValue(value: unknown): number | null {
   return null;
 }
 
+function explicitComparison(prefix:string,suffix:string){
+    const op=prefix.match(/(不(?:能|得)(?:超过|高于|大于|低于|小于)|不超过|不高于|不大于|至多|最多|不低于|不少于|不小于|至少|起码|大于等于|小于等于|大于|高于|超过|小于|低于|恰好|等于|>=|<=|≥|≤|>|<|=)\s*$/)?.[1];
+    const tail=suffix.match(/^\s*(以上|以下|以内|及以上|及以下)/)?.[1];
+    const marker=(op||tail)?.replace(/不(?:能|得)/,'不');
+    const operator:Comparison|undefined=marker&&(/^(?:不超过|不高于|不大于|至多|最多|小于等于|<=|≤|以下|以内|及以下)$/.test(marker)?'lte'
+      :/^(?:不低于|不少于|不小于|至少|起码|大于等于|>=|≥|以上|及以上)$/.test(marker)?'gte'
+      :/^(?:大于|高于|超过|>)$/.test(marker)?'gt':/^(?:小于|低于|<)$/.test(marker)?'lt':'eq')||undefined;
+    return {operator,prefixMarker:op,suffixMarker:tail};
+}
+
+/** Compile only a self-contained named scalar whose device and field the FAE
+ * contract has already bound. Other predicates continue through the adapter. */
+export function compileBoundScalar(query:string, source:string, field:ParameterId, categories:string[]){
+  if(!Object.hasOwn(PARAMETERS,field) || !source || !query.includes(source) ||
+    query.indexOf(source)!==query.lastIndexOf(source))return null;
+  const at=query.indexOf(source);
+  const clause=(query.slice(0,at).split(/[，,；;。！？!?]/).pop()||'')+source+query.slice(at+source.length).split(/[，,；;。！？!?]/)[0];
+  if(/或者|或|任选|无需|不必|不需要|不要求|不要|排除|\bor\b/i.test(clause))return null;
+  const count=namedDeviceCounts(source).find(c=>c.clause===source.trim() && c.field===field);
+  const quantities=sourceMeasurements(source,field);
+  if(quantities.length!==1)return null;
+  const m=quantities[0],value=normalizedValue(field,m.value,m.unit);
+  if(value===null)return null;
+  const before=source.slice(0,m.start).trimEnd(),after=source.slice(m.end).trim();
+  const relation=explicitComparison(before,after);
+  const operator=count?.operator??relation.operator;
+  if(!operator)return null;
+  if(!count){
+    if(sourceMeasurements(clause,field).length!==1 || parameterRoleConflict(field,clause,query,categories))return null;
+    // Account for the entire source. An operating point, alternative, second
+    // physical quantity or unnamed role cannot become a simplified threshold.
+    const name=(relation.prefixMarker?before.slice(0,-relation.prefixMarker.length):before).trim();
+    if(!new RegExp('^(?:'+PARAMETERS[field].query+')\\s*[:：]?$','i').test(name) ||
+      after!==(relation.suffixMarker||'') || (relation.prefixMarker&&relation.suffixMarker))return null;
+  }
+  const item:PlannedParameter={field,source,operator,values:[value],unit:PARAMETERS[field].unit,strength:'must'};
+  return validParameter(query,item,categories)?item:null;
+}
+
 /** Preserve explicit comparisons around this field's own measurements. No category inference. */
 export function parameterRelationIssue(item:PlannedParameter):string|null{
   if(!item||!Object.hasOwn(PARAMETERS,item.field)||typeof item.source!=='string')return null;
   const expected=new Set<Comparison>();
+  for(const count of namedDeviceCounts(item.source))if(count.field===item.field)expected.add(count.operator);
   for(const m of sourceMeasurements(item.source,item.field)){
     if(normalizedValue(item.field,m.value,m.unit)===null)continue;
     const prefix=item.source.slice(0,m.start),suffix=item.source.slice(m.end);
-    const op=prefix.replace(/不(?:能|得)(?=超过|高于|大于|低于|小于)/g,'不').match(/(不超过|不高于|不大于|至多|最多|不低于|不少于|不小于|至少|起码|大于等于|小于等于|大于|高于|超过|小于|低于|恰好|等于|>=|<=|≥|≤|>|<|=)\s*$/)?.[1];
-    const tail=suffix.match(/^\s*(以上|以下|以内|及以上|及以下)/)?.[1];
-    const marker=op||tail;
-    const relation:Comparison|undefined=marker&&(/^(?:不超过|不高于|不大于|至多|最多|小于等于|<=|≤|以下|以内|及以下)$/.test(marker)?'lte'
-      :/^(?:不低于|不少于|不小于|至少|起码|大于等于|>=|≥|以上|及以上)$/.test(marker)?'gte'
-      :/^(?:大于|高于|超过|>)$/.test(marker)?'gt':/^(?:小于|低于|<)$/.test(marker)?'lt':'eq')||undefined;
+    const {operator:relation}=explicitComparison(prefix,suffix);
     if(relation)expected.add(relation);
     else if(['portCount','channelCount'].includes(item.field)&&/口$/.test(m.text.trim()))expected.add('eq');
   }
@@ -309,7 +345,7 @@ export function parameterRelationIssue(item:PlannedParameter):string|null{
   return null;
 }
 
-function validParameter(query: string, item: PlannedParameter, categories: readonly string[] = [], authority?:PlanSemanticAuthority): boolean {
+export function validParameter(query: string, item: PlannedParameter, categories: readonly string[] = [], authority?:PlanSemanticAuthority): boolean {
   if (!item || !Object.hasOwn(PARAMETERS, item.field) || !sourceAt(query, item.source)
     || !['gt', 'gte', 'lt', 'lte', 'eq', 'covers', 'between'].includes(item.operator)
     || !['must', 'nice'].includes(item.strength) || !Array.isArray(item.values)
@@ -321,6 +357,14 @@ function validParameter(query: string, item: PlannedParameter, categories: reado
   if (parameterRoleConflict(item.field, item.source, query, categories)) return false;
   if(parameterRelationIssue(item))return false;
   if (!validResourceCountSource(item.field, item.source)) return false;
+  if (item.field === 'channelDirections') {
+    const allocation=directionalAllocation(item.source);
+    return !item.derivation&&item.operator==='eq'&&item.values.length===2&&!!allocation
+      && [allocation.forward.value,allocation.reverse.value].every((count,index)=>{
+        const value=numericPlanValue(item.values[index]);
+        return value!==null&&normalizedValue('channelDirections',value,item.unit)===count;
+      });
+  }
   if(item.field==='commonModeVoltage'&&item.values.length===2&&item.operator!=='covers')return false;
   if (item.operator === 'between' && (item.values.length !== 2 || Number(item.values[0]) > Number(item.values[1]))) return false;
   const memoryRange = ['flash', 'ram'].includes(item.field) && /\d\s*(?:KB|MB)?\s*(?:~|～|至|到|to|–|-)\s*\d/i.test(item.source);

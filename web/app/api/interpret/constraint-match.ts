@@ -101,6 +101,8 @@ function normalizeCurrentToA(key: string, v: { value?: unknown; unit?: unknown; 
 
 // ── Param extractors ──
 function portCountOf(product: ConstraintProduct, tokens: string[]): number | null {
+  const explicit = /(?:^|\|)\s*(端口数(?:量)?|Number of Ports|Port Count)\s*[:：]\s*(\d+)\s*(?=\||$)/i.exec(String(product._params || ''));
+  if (explicit && sourceForObservedField(product,explicit[1],explicit[2])) return Number(explicit[2]);
   let best: number | null = null;
   for (const tk of tokens) {
     const m = tk.match(/^(\d+)口$/);
@@ -608,6 +610,8 @@ export function tagSatisfied(product: ConstraintProduct, tag: string, meta?: Mus
     ? /LDO|线性稳压/i.test(String(product._section))
     : String(product._features || '').split(/\s+/).some(token => token.toLowerCase() === 'ldo');
   if (meta?.requirement && meta.requirement.kind !== 'tag') return evaluateRequirement(product, meta.requirement).status === 'matched';
+  if(tag==='车规AEC-Q100' && /AEC-Q100/.test(product._params || '') && sourcesForMatchedTag(product,tag).some(s=>
+    s.originalHeader==='AEC-Q100' && /^AEC-Q100\s+(?:Grade|Level)\s+[0-4]\s*(?:认证|Qualified)$/i.test(s.originalValue))) return true;
   if(tag==='工业级'&&sourcesForMatchedTag(product,tag).some(s=>s.originalHeader==='Rating'&&s.originalValue==='Industrial'))return true;
   if (product.__vendor === '3peak-analog' && (tag === '车规AEC-Q100' || tag === '工业级')) {
     const grade = sourced3PeakGrade(product);
@@ -1076,10 +1080,11 @@ export function scoreByConstraints(
   must: string[],
   nice: string[],
   mustMeta?: MustConstraint[],
-  query?: string
+  query?: string,
+  boundPreferences?: readonly Requirement[]
 ): ConstraintScore[] {
   const metas = alignMeta(must, mustMeta);
-  const niceRequirements = parseParameterRequirements(query || '').requirements.filter(r => r.strength === 'nice');
+  const niceRequirements = boundPreferences ?? parseParameterRequirements(query || '').requirements.filter(r => r.strength === 'nice');
   const mainCategories=metas.filter(m=>m.dimension==='category'&&CATEGORY_TAG_NAMES.has(m.tag)).map(m=>m.tag);
   return products.map((product) => {
     const identityMatched=matchesMainDeviceIdentity(product,mainCategories);

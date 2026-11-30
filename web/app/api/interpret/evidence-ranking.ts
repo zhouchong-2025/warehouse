@@ -14,11 +14,17 @@ export function evidenceMatchSummary(item:RankedEvidence){
   complete:required.length>0&&required.every(e=>e.status==='supported')&&!item.pendingChecks.some(c=>c.blocksMatch&&c.status!=='supported'&&!c.summaryOfRequirementIds?.length&&!c.requirementId),
   possibleMismatch:item.pendingChecks.some(c=>c.attention==='possible_mismatch')};
 }
+function modelSpecificLeads(item:RankedEvidence) {
+ return item.requirementLedger?.entries.filter(e=>e.required && e.status==='unknown' &&
+  e.gap==='review_support' && e.evidence.some(source=>source.scope==='catalog_model')).length || 0;
+}
 /** Evidence coverage precedes model/source hints. Missing evidence never counts as met. */
 export function compareEvidenceCoverage(a:RankedEvidence,b:RankedEvidence){
  const x=evidenceMatchSummary(a),y=evidenceMatchSummary(b);
  return Number(x.conflicts > 0)-Number(y.conflicts > 0)||Number(y.complete)-Number(x.complete)||y.requiredSupported-x.requiredSupported||x.conflicts-y.conflicts
-  ||x.requiredPending-y.requiredPending||Number(x.possibleMismatch)-Number(y.possibleMismatch)||y.preferredSupported-x.preferredSupported;
+  ||x.requiredPending-y.requiredPending||Number(x.possibleMismatch)-Number(y.possibleMismatch)||y.preferredSupported-x.preferredSupported
+  || modelSpecificLeads(b)-modelSpecificLeads(a)
+  || Number(!!b.requirementLedger?.entries.some(e=>e.readings?.length))-Number(!!a.requirementLedger?.entries.some(e=>e.readings?.length));
 }
 
 /** Reorder within equal-coverage slots only. Sorting within buckets keeps the

@@ -1,0 +1,289 @@
+{
+  "version": 1,
+  "vendors": [
+    {
+      "slug": "3peak-updates",
+      "name": "思瑞浦·原厂增量资料",
+      "manufacturerId": "3peak",
+      "productCount": 1,
+      "dependencyHash": "1d21831192bab492d4a96c1a3f101b9f5f7dee11fa3a87e26e33ed45efdfdcdd",
+      "products": [
+        {
+          "part_number": "TPS42Q20",
+          "_section": "高边开关",
+          "_params": "Rating: Industrial | Status: Production | High-Side Switches: 40-V 160-mΩ 4-Channel High-Side Power Switch",
+          "_source_facts": [
+            {
+              "id": "3peak-updates:TPS42Q20:rating_cell:0",
+              "vendor": "3peak-updates",
+              "model": "TPS42Q20",
+              "field": "rating_cell",
+              "scope": "self",
+              "rating": "unspecified",
+              "publishedHeader": "Rating",
+              "publishedValue": "Industrial",
+              "evidence": {
+                "physicalPage": 1,
+                "sourceUrl": "https://www.3peak.com/high-side-switches/product-selector",
+                "heading": "High-Side Switches",
+                "originalHeader": "Rating",
+                "originalValue": "Industrial"
+              },
+              "source": {
+                "factId": "3peak-updates:TPS42Q20:rating_cell:0",
+                "document": "3peak-high-side-selector-20261123.html",
+                "documentSha256": "14e4cc8e5a2be4824fff294b92b9833a2ba988dab93472d5b48e7b0ab773c834",
+                "factsSha256": "1d21831192bab492d4a96c1a3f101b9f5f7dee11fa3a87e26e33ed45efdfdcdd",
+                "wikiFactPage": "wiki/facts/extensions/3peak-updates.md",
+                "page": 1,
+                "locator": "TPS42Q20",
+                "originalHeader": "Rating",
+                "originalValue": "Industrial",
+                "scope": "catalog_model",
+                "rating": "unspecified"
+              }
+            },
+            {
+              "id": "3peak-updates:TPS42Q20:status_cell:1",
+              "vendor": "3peak-updates",
+              "model": "TPS42Q20",
+              "field": "status_cell",
+              "scope": "self",
+              "rating": "unspecified",
+              "publishedHeader": "Status",
+              "publishedValue": "Production",
+              "evidence": {
+                "physicalPage": 1,
+                "sourceUrl": "https://www.3peak.com/high-side-switches/product-selector",
+                "heading": "High-Side Switches",
+                "originalHeader": "Status",
+                "originalValue": "Production"
+              },
+              "source": {
+                "factId": "3peak-updates:TPS42Q20:status_cell:1",
+                "document": "3peak-high-side-selector-20261123.html",
+                "documentSha256": "14e4cc8e5a2be4824fff294b92b9833a2ba988dab93472d5b48e7b0ab773c834",
+                "factsSha256": "1d21831192bab492d4a96c1a3f101b9f5f7dee11fa3a87e26e33ed45efdfdcdd",
+                "wikiFactPage": "wiki/facts/extensions/3peak-updates.md",
+                "page": 1,
+                "locator": "TPS42Q20",
+                "originalHeader": "Status",
+                "originalValue": "Production",
+                "scope": "catalog_model",
+                "rating": "unspecified"
+              }
+            },
+            {
+              "id": "3peak-updates:TPS42Q20:description_cell:2",
+              "vendor": "3peak-updates",
+              "model": "TPS42Q20",
+              "field": "description_cell",
+              "scope": "self",
+              "rating": "unspecified",
+              "publishedHeader": "High-Side Switches",
+              "publishedValue": "40-V 160-mΩ 4-Channel High-Side Power Switch",
+              "evidence": {
+                "physicalPage": 1,
+                "sourceUrl": "https://www.3peak.com/high-side-switches/product-selector",
+                "heading": "High-Side Switches",
+                "originalHeader": "High-Side Switches",
+                "originalValue": "40-V 160-mΩ 4-Channel High-Side Power Switch"
+              },
+              "source": {
+                "factId": "3peak-updates:TPS42Q20:description_cell:2",
+                "document": "3peak-high-side-selector-20261123.html",
+                "documentSha256": "14e4cc8e5a2be4824fff294b92b9833a2ba988dab93472d5b48e7b0ab773c834",
+                "factsSha256": "1d21831192bab492d4a96c1a3f101b9f5f7dee11fa3a87e26e33ed45efdfdcdd",
+                "wikiFactPage": "wiki/facts/extensions/3peak-updates.md",
+                "page": 1,
+                "locator": "TPS42Q20",
+                "originalHeader": "High-Side Switches",
+                "originalValue": "40-V 160-mΩ 4-Channel High-Side Power Switch",
+                "scope": "catalog_model",
+                "rating": "unspecified"
+              }
+            }
+          ]
+        }
+      ],
+      "documents": [
+        {
+          "id": "3peak-high-side-selector-20261123",
+          "path": "raw/vendor-updates/3peak-high-side-selector-20261123.html",
+          "sha256": "14e4cc8e5a2be4824fff294b92b9833a2ba988dab93472d5b48e7b0ab773c834",
+          "url": "https://www.3peak.com/high-side-switches/product-selector"
+        },
+        {
+          "id": "3peak-tps42q20-20260101",
+          "path": "raw/vendor-updates/TPS42Q20-DA20260101A1.pdf",
+          "sha256": "52063fe942d9a1dc454d98895aa0bedc60d7c3e4b43861c561cdd1d8a647b692",
+          "url": "https://static.3peak.com/res/doc/ds/Datasheet_TPS42Q20.pdf"
+        }
+      ]
+    },
+    {
+      "slug": "yutai-updates",
+      "name": "裕太微·原厂增量资料",
+      "manufacturerId": "yutai",
+      "productCount": 1,
+      "dependencyHash": "442ed76b04a43ac358f622de42fdfa9aa8acd57fe28f34b7eb15a41a60ae69e6",
+      "products": [
+        {
+          "part_number": "YT9911CL",
+          "_section": "交换机",
+          "_params": "车载TSN交换芯片: 以太网交换控制器 | AEC-Q100: AEC-Q100 Level 2认证 | 端口数量: 11 | 车载以太网PHY: 千兆与百兆车载以太网PHY",
+          "_source_facts": [
+            {
+              "id": "yutai-updates:YT9911CL:description_cell:0",
+              "vendor": "yutai-updates",
+              "model": "YT9911CL",
+              "field": "description_cell",
+              "scope": "self",
+              "rating": "unspecified",
+              "publishedHeader": "车载TSN交换芯片",
+              "publishedValue": "以太网交换控制器",
+              "evidence": {
+                "physicalPage": 1,
+                "sourceUrl": "https://www.motor-comm.com/news/117.html",
+                "heading": "裕太微车载TSN交换芯片入选中汽协2026中国汽车芯片创新成果推荐名单",
+                "originalHeader": "车载TSN交换芯片",
+                "originalValue": "以太网交换控制器"
+              },
+              "source": {
+                "factId": "yutai-updates:YT9911CL:description_cell:0",
+                "document": "yutai-yt9911cl-117.html",
+                "documentSha256": "25d66d484e751859e0f545bdc43bbcba48f72faffff2ac2760e04c4c2c2e67f3",
+                "factsSha256": "442ed76b04a43ac358f622de42fdfa9aa8acd57fe28f34b7eb15a41a60ae69e6",
+                "wikiFactPage": "wiki/facts/extensions/yutai-updates.md",
+                "page": 1,
+                "locator": "YT9911CL",
+                "originalHeader": "车载TSN交换芯片",
+                "originalValue": "以太网交换控制器",
+                "scope": "catalog_model",
+                "rating": "unspecified"
+              }
+            },
+            {
+              "id": "yutai-updates:YT9911CL:grade:1",
+              "vendor": "yutai-updates",
+              "model": "YT9911CL",
+              "field": "grade",
+              "scope": "self",
+              "rating": "unspecified",
+              "publishedHeader": "AEC-Q100",
+              "publishedValue": "AEC-Q100 Level 2认证",
+              "evidence": {
+                "physicalPage": 1,
+                "sourceUrl": "https://www.motor-comm.com/news/117.html",
+                "heading": "裕太微车载TSN交换芯片入选中汽协2026中国汽车芯片创新成果推荐名单",
+                "originalHeader": "AEC-Q100",
+                "originalValue": "AEC-Q100 Level 2认证"
+              },
+              "source": {
+                "factId": "yutai-updates:YT9911CL:grade:1",
+                "document": "yutai-yt9911cl-117.html",
+                "documentSha256": "25d66d484e751859e0f545bdc43bbcba48f72faffff2ac2760e04c4c2c2e67f3",
+                "factsSha256": "442ed76b04a43ac358f622de42fdfa9aa8acd57fe28f34b7eb15a41a60ae69e6",
+                "wikiFactPage": "wiki/facts/extensions/yutai-updates.md",
+                "page": 1,
+                "locator": "YT9911CL",
+                "originalHeader": "AEC-Q100",
+                "originalValue": "AEC-Q100 Level 2认证",
+                "scope": "catalog_model",
+                "rating": "unspecified"
+              }
+            },
+            {
+              "id": "yutai-updates:YT9911CL:port_count:2",
+              "vendor": "yutai-updates",
+              "model": "YT9911CL",
+              "field": "port_count",
+              "scope": "self",
+              "rating": "unspecified",
+              "publishedHeader": "端口数量",
+              "publishedValue": "11",
+              "evidence": {
+                "physicalPage": 1,
+                "sourceUrl": "https://www.motor-comm.com/news/117.html",
+                "heading": "裕太微车载TSN交换芯片入选中汽协2026中国汽车芯片创新成果推荐名单",
+                "originalHeader": "端口数量",
+                "originalValue": "11"
+              },
+              "source": {
+                "factId": "yutai-updates:YT9911CL:port_count:2",
+                "document": "yutai-yt9911cl-117.html",
+                "documentSha256": "25d66d484e751859e0f545bdc43bbcba48f72faffff2ac2760e04c4c2c2e67f3",
+                "factsSha256": "442ed76b04a43ac358f622de42fdfa9aa8acd57fe28f34b7eb15a41a60ae69e6",
+                "wikiFactPage": "wiki/facts/extensions/yutai-updates.md",
+                "page": 1,
+                "locator": "YT9911CL",
+                "originalHeader": "端口数量",
+                "originalValue": "11",
+                "scope": "catalog_model",
+                "rating": "unspecified"
+              }
+            },
+            {
+              "id": "yutai-updates:YT9911CL:ethernet_phy_speed_class:3",
+              "vendor": "yutai-updates",
+              "model": "YT9911CL",
+              "field": "ethernet_phy_speed_class",
+              "scope": "self",
+              "rating": "unspecified",
+              "publishedHeader": "车载以太网PHY",
+              "publishedValue": "千兆与百兆车载以太网PHY",
+              "evidence": {
+                "physicalPage": 1,
+                "sourceUrl": "https://www.motor-comm.com/news/117.html",
+                "heading": "裕太微车载TSN交换芯片入选中汽协2026中国汽车芯片创新成果推荐名单",
+                "originalHeader": "车载以太网PHY",
+                "originalValue": "千兆与百兆车载以太网PHY"
+              },
+              "source": {
+                "factId": "yutai-updates:YT9911CL:ethernet_phy_speed_class:3",
+                "document": "yutai-yt9911cl-117.html",
+                "documentSha256": "25d66d484e751859e0f545bdc43bbcba48f72faffff2ac2760e04c4c2c2e67f3",
+                "factsSha256": "442ed76b04a43ac358f622de42fdfa9aa8acd57fe28f34b7eb15a41a60ae69e6",
+                "wikiFactPage": "wiki/facts/extensions/yutai-updates.md",
+                "page": 1,
+                "locator": "YT9911CL",
+                "originalHeader": "车载以太网PHY",
+                "originalValue": "千兆与百兆车载以太网PHY",
+                "scope": "catalog_model",
+                "rating": "unspecified"
+              }
+            }
+          ]
+        }
+      ],
+      "documents": [
+        {
+          "id": "yutai-yt9911cl-117",
+          "path": "raw/vendor-updates/yutai-yt9911cl-117.html",
+          "url": "https://www.motor-comm.com/news/117.html",
+          "sha256": "25d66d484e751859e0f545bdc43bbcba48f72faffff2ac2760e04c4c2c2e67f3"
+        }
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "id": "3peak-high-side-selector-20261123",
+      "path": "raw/vendor-updates/3peak-high-side-selector-20261123.html",
+      "sha256": "14e4cc8e5a2be4824fff294b92b9833a2ba988dab93472d5b48e7b0ab773c834",
+      "url": "https://www.3peak.com/high-side-switches/product-selector"
+    },
+    {
+      "id": "3peak-tps42q20-20260101",
+      "path": "raw/vendor-updates/TPS42Q20-DA20260101A1.pdf",
+      "sha256": "52063fe942d9a1dc454d98895aa0bedc60d7c3e4b43861c561cdd1d8a647b692",
+      "url": "https://static.3peak.com/res/doc/ds/Datasheet_TPS42Q20.pdf"
+    },
+    {
+      "id": "yutai-yt9911cl-117",
+      "path": "raw/vendor-updates/yutai-yt9911cl-117.html",
+      "url": "https://www.motor-comm.com/news/117.html",
+      "sha256": "25d66d484e751859e0f545bdc43bbcba48f72faffff2ac2760e04c4c2c2e67f3"
+    }
+  ]
+}

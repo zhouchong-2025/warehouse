@@ -7,13 +7,14 @@ import type {ExecutionAudit} from './execution-contract';
 import {requirementOptional} from './execution-contract';
 import {compareEvidenceCoverage,evidenceMatchSummary} from './evidence-ranking';
 import {hasExactClauseProof,ledgerChecks} from './requirement-ledger';
+import {requirementScope} from './requirement-scope';
 
 type Row={vendor:string;pn:string;tier:number;branch?:number;pendingChecks?:PendingEvidenceCheck[];requirementLedger?:RequirementLedger;matchCoverage?:ReturnType<typeof evidenceMatchSummary>};
 type Output={results:Row[];engineeringUnderstanding?:EngineeringUnderstanding|null;executionAudit?:ExecutionAudit;componentSearch?:unknown;_debug?:Record<string,unknown>;constraintBanner?:string};
 export type SelectionIntegrity={status:'passed'|'failed'|'not_applicable';issues:{code:string;requirementId?:string;vendor?:string;pn?:string;reason:string}[];
  candidateCount:number;retainedCount:number;reviewedCandidates:number;executableConditions:number;documentConditions:number;failedConditions:number;
  deferredCandidates:{vendor:string;pn:string;reason:string}[]};
-const semantic=(r:EngineeringUnderstanding['requirements'][number])=>JSON.stringify([r.id,r.source,r.object,r.role,r.meaning,r.condition,requirementOptional(r)]);
+const semantic=(r:EngineeringUnderstanding['requirements'][number])=>JSON.stringify([r.id,r.source,r.object,r.role,r.meaning,r.condition,requirementOptional(r),requirementScope(r)]);
 /** Final transport guard after research/feedback. No model calls, re-interpretation or proof promotion. */
 export function finalizeSelectionIntegrity<T extends Output>(result:T,releaseId:string,original?:EngineeringUnderstanding|null,evidenceLookup?:(vendor:string,pn:string)=>VerifiedSource[]):T&{pipelineAudit:SelectionIntegrity}{
  const u=result.engineeringUnderstanding;
@@ -22,6 +23,9 @@ export function finalizeSelectionIntegrity<T extends Output>(result:T,releaseId:
  if(!u||!Array.isArray(u.requirements)||result.componentSearch)return {...result,pipelineAudit:audit};
  audit.status='passed';
  const expected=original?.requirements||u.requirements;
+ if(original && JSON.stringify(original.answerRequests||[])!==JSON.stringify(u.answerRequests||[])){
+  audit.issues.push({code:'contract_changed',reason:'检索改变了原始的规格展示或证据准入要求'});
+ }
  const changed=expected.filter(r=>!u.requirements.some(e=>e.id===r.id&&semantic(e)===semantic(r)));
  const added=u.requirements.filter(r=>!expected.some(e=>e.id===r.id));
  if(changed.length||added.length||new Set(u.requirements.map(r=>r.id)).size!==u.requirements.length){
@@ -39,9 +43,11 @@ export function finalizeSelectionIntegrity<T extends Output>(result:T,releaseId:
    if(l.entries.length!==expected.length||new Set(l.entries.map(e=>e.requirementId)).size!==expected.length)problem('ledger_coverage','逐型号账本未完整覆盖原始条件ID');
    const owned=evidenceLookup?new Set(evidenceLookup(row.vendor,row.pn).map(fingerprint)):undefined;
    for(const r of expected){const e=l.entries.find(e=>e.requirementId===r.id);
-    if(!e||e.source!==r.source||e.object!==r.object||e.meaning!==r.meaning||e.condition!==r.condition||e.required===requirementOptional(r))problem('ledger_binding','条件账本的原句、对象、工况或必需性发生变化',r.id);
+    if(!e||e.source!==r.source||e.object!==r.object||e.meaning!==r.meaning||e.condition!==r.condition||e.required===requirementOptional(r)
+      || (r.scope||e.scope)&&JSON.stringify(e.scope)!==JSON.stringify(requirementScope(r)))problem('ledger_binding','条件账本的原句、对象、工况、范围或必需性发生变化',r.id);
     if(e){
-     if(owned&&e.evidence.some(s=>!owned.has(fingerprint(s))))problem('foreign_evidence','条件引用了未绑定到此型号的来源事实',r.id);
+     if(owned&&[...e.evidence,...(e.referenceSpecifications||[]).map(spec=>spec.source)].some(s=>!owned.has(fingerprint(s))))problem('foreign_evidence','条件引用了未绑定到此型号的来源事实',r.id);
+     if(e.evidenceAdmissionMissing)problem('required_statistic_missing','缺少用户要求的原厂统计口径',r.id);
      const externalProof=e.observations.some(c=>c.authority==='manufacturer_literal'&&c.qualificationProof?.kind==='manufacturer_literal_qualification'
        &&c.qualificationProof.vendor===row.vendor&&c.qualificationProof.pn===row.pn&&c.qualificationProof.releaseId===releaseId&&c.qualificationProof.requirementId===r.id
        &&!!c.onlineCitations?.length&&c.onlineCitations.every(ref=>allowedManufacturerUrl(ref.url,row.vendor)&&/^[a-f0-9]{64}$/.test(ref.sha256)&&ref.page>0&&ref.quote.length>=12));

@@ -9,7 +9,12 @@ const TTL=60_000,MAX_ENTRIES=16,MAX_BYTES=1_000_000;
 function record(v:unknown):Record<string,unknown>{return v&&typeof v==='object'?v as Record<string,unknown>:{};}
 export function isReusableSelectionResult(v:unknown){
   const r=record(v),debug=record(r._debug),research=record(r.faeResearch),usage=record(debug.modelUsage);
-  return record(r.pipelineAudit).status!=='failed'&&record(r.executionAudit).status!=='partial'&&debug.planStatus==='validated'&&!!r.engineeringUnderstanding&&Array.isArray(r.results)&&r.results.length>0&&!r.componentSearch
+  const requested=record(r.answerCoverage).requests;
+  const unanswered=Array.isArray(requested)&&requested.some(value=>{
+    const request=record(value);
+    return request.mode==='show' && request.matchingReadings===0;
+  });
+  return !unanswered&&record(r.pipelineAudit).status!=='failed'&&record(r.executionAudit).status!=='partial'&&debug.planStatus==='validated'&&!!r.engineeringUnderstanding&&Array.isArray(r.results)&&r.results.length>0&&!r.componentSearch
     &&research.status!=='unavailable'&&research.findingsReview!=='unavailable'
     &&record(r.engineeringReview).status!=='unavailable'&&record(r.researchReview).status!=='unavailable'
     &&usage.failedCalls===0&&!debug.liveEvidenceUsed&&!record(usage.budget).blocked

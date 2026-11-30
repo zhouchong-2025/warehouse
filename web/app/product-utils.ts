@@ -73,6 +73,8 @@ export function mapApiSelectionResults(
       result.mustUnknown?.includes(tag) ? `${tag}（参数待确认）` : tag), ...missingNice];
     const matchedTerms = [...result.mustHit, ...result.niceHit];
     const unconfirmed = (result.pendingChecks || []).filter(check => check.blocksMatch && check.status !== 'supported');
+    const required=result.requirementLedger?.entries.filter(e=>e.required);
+    const supported=required?.filter(e=>e.status==='supported').length ?? 0;
     return [{
       vendor: product.vendor,
       vendorName: product.vendorName,
@@ -82,8 +84,8 @@ export function mapApiSelectionResults(
       missingTerms,
       missingNice,
       ...(result.requirementLedger?{requirementLedger:result.requirementLedger}:{}),
-      matchSummary: result.requirementLedger
-        ? `${result.requirementLedger.entries.filter(e=>e.required&&e.status==='supported').length}/${result.requirementLedger.entries.filter(e=>e.required).length}项必需条件有证据 · ${result.requirementLedger.entries.filter(e=>e.required&&e.status!=='supported').length}项待核`
+      matchSummary: required
+        ? required.length ? `${supported}/${required.length}项必需条件有证据 · ${required.length-supported}项待核` : '未指定硬性参数'
         : result.tier === 1
         ? `${matchedTerms.length}/${(result.branchMustTags || mustTags).length + niceTags.length} 条件`
         : result.pendingChecks?.length
@@ -106,6 +108,7 @@ export type LLMInterpretation = {
   competitorReplacement?:import('./api/interpret/competitor-replacement').CompetitorResult;
   replacementPilot?:import('./api/interpret/replacement-pilot').ReplacementPilot;
   pipelineAudit?:import("./api/interpret/selection-integrity").SelectionIntegrity;
+  postScreenRecovery?:import("./api/interpret/post-screen-recovery").RecoveryAudit;
   modelConsentRequired?: boolean;
   totalMatches?: number;
   features: string[];
@@ -123,7 +126,7 @@ export type LLMInterpretation = {
   faeResearch?: import('./api/interpret/fae-research').FaeResearch;
   retrievalCoverage?: {eligible:number;retained:number;limit:number;manufacturerGroups:number;retainedManufacturerGroups:number};
   sourceAccess?: {catalogProducts:number;categoryProducts:number;coreEvidenceGaps:number;selectedCandidates:number;researchLeads:number;reviewedCandidates:number;reviewFactCount:number};
-  researchLeads?: {pn:string;vendor:string;supportedConditions?:string[];missingConditions:string[];reason:string;pendingChecks?:import('./api/interpret/pending-evidence').PendingEvidenceCheck[];evidence:import('./api/interpret/source-facts').VerifiedSource[]}[];
+  researchLeads?: {referenceSpecifications?: (import('./api/interpret/requirement-ledger').ReferenceSpecification & {requestedCondition:string})[];pn:string;vendor:string;supportedConditions?:string[];missingConditions:string[];reason:string;pendingChecks?:import('./api/interpret/pending-evidence').PendingEvidenceCheck[];evidence:import('./api/interpret/source-facts').VerifiedSource[]}[];
   querySpec?: import("@/app/api/interpret/selection-spec").QuerySpec;
   suggestions?: { text: string; query: string; reason: string }[];
   exclude_tags?: string[];
